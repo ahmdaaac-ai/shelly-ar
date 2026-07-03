@@ -24,7 +24,11 @@ function makeHome(): string {
   return home;
 }
 
-function makeCodexPlan(home: string, agentId: string, opts: { needsWeb?: boolean } = {}) {
+function makeCodexPlan(
+  home: string,
+  agentId: string,
+  opts: { needsWeb?: boolean; action?: { type: string } } = {},
+) {
   const plan = {
     kind: PLAN_SPEC_KIND,
     schemaVersion: PLAN_SPEC_SCHEMA_VERSION,
@@ -32,7 +36,7 @@ function makeCodexPlan(home: string, agentId: string, opts: { needsWeb?: boolean
     agent: { id: agentId, name: 'Codex Esc', autonomous: true, autonomyLevel: 'L2' },
     prompt: 'collect the latest release notes with sources',
     tool: { type: 'codex', label: 'Codex' },
-    action: { type: 'draft' },
+    action: opts.action ?? { type: 'draft' },
     needsWeb: opts.needsWeb ?? true,
     paths: { home },
     output: {
@@ -250,6 +254,42 @@ describe('plan-executor codex dispatch (b-2 inc2)', () => {
     expect(codexEntry && codexEntry.egress).toBe('unmediated-codex');
     // Draft auto-approved (trusted) — no interactive approval needed for unattended.
     expect(countMd(path.join(home, 'agent-output'))).toBe(1);
+    try { fs.rmSync(home, { recursive: true, force: true }); } catch (_) {}
+  });
+
+  // b-2 Finding 1 (independent cloud-CC review): a __suppressed__ non-final
+  // orchestration step still spends its tool. The __suppressed__ fast-path in
+  // unattendedPreflightFailure previously returned before the codex trust check,
+  // so a stale unattended suppressed+codex plan (orchestration interrupted before
+  // the post-run restore) could egress to OpenAI with NO grant. The gate now
+  // requires the same codex escalation grant for suppressed codex steps.
+  it('unattended SUPPRESSED codex fails closed WITHOUT the grant (no egress, no draft)', async () => {
+    const home = makeHome();
+    const agentId = 'agent-codex-suppressed-nogrant';
+    const planFile = makeCodexPlan(home, agentId, { needsWeb: true, action: { type: '__suppressed__' } });
+    // The gate refuses before any spawn, so no mock codex is needed.
+    const result = await runExecutor([executor, '--plan-file', planFile, '--home', home, '--agent-id', agentId, '--broker', broker, ...unattendedArgs(agentId, false)], home);
+
+    expect(result.status).toBe(0);
+    expect((latestRunLog(home, agentId) || {}).status).toBe('skipped');
+    expect(brokerAudit(home, agentId).find((e) => e.kind === 'codex.exec')).toBeFalsy();
+    expect(countMd(path.join(home, 'agent-output'))).toBe(0);
+    try { fs.rmSync(home, { recursive: true, force: true }); } catch (_) {}
+  });
+
+  itPosix('unattended SUPPRESSED codex WITH the grant on a needsWeb plan still runs (legit orchestration step)', async () => {
+    const home = makeHome();
+    const agentId = 'agent-codex-suppressed-ok';
+    const planFile = makeCodexPlan(home, agentId, { needsWeb: true, action: { type: '__suppressed__' } });
+    writeEnv(home, { SHELLY_CODEX_BIN: writeSucceedingMock(home) });
+
+    const result = await runExecutor([executor, '--plan-file', planFile, '--home', home, '--agent-id', agentId, '--broker', broker, ...unattendedArgs(agentId, true)], home);
+
+    expect(result.status).toBe(0);
+    // Suppressed step saves a draft for the next step but never notifies; the
+    // grant lets the codex egress proceed, so codex.exec IS invoked.
+    const codexEntry = brokerAudit(home, agentId).find((e) => e.kind === 'codex.exec');
+    expect(codexEntry && codexEntry.egress).toBe('unmediated-codex');
     try { fs.rmSync(home, { recursive: true, force: true }); } catch (_) {}
   });
 

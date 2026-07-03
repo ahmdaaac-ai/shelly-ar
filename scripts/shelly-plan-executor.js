@@ -56,6 +56,10 @@ const REDACT_PATTERNS = [
   /\bcsk-[A-Za-z0-9_-]{20,}\b/g,
   /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}\b/gi,
+  // b-2 Finding 2: codex's ChatGPT OAuth (~/.codex/auth.json) uses a JWT, which no
+  // sk-/Bearer pattern catches. Redact any JWT (header.payload.signature) so a
+  // codex auth error that echoes its access token can't land in the run log.
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
 ];
 
 class PlanFailure extends Error {
@@ -930,6 +934,27 @@ function argTruthy(value) {
   return ['1', 'true', 'yes', 'on'].includes(String(value || '').trim().toLowerCase());
 }
 
+// b-2: web→Codex escalation grant. codex performs a broker-UNMEDIATED egress
+// (user-signed-off limited exception), so unattended codex is gated MORE tightly
+// than local: it runs only when native emits --trusted-codex-escalation (set only
+// after native re-validates, from the agent card, that this is a needsWeb non-
+// secret research agent) AND the trusted tool + plan tool are both 'codex' AND the
+// plan is needsWeb. Any mismatch (tampered plan flipping tool/needsWeb, or a
+// missing flag) stays fail-closed. Shared by BOTH the draft/notify gate and the
+// __suppressed__ gate so a non-final orchestration step can't slip codex egress
+// past the grant. Native is the authority; this re-checks the plan.
+function trustedNativeCodexEscalation(args, plan) {
+  const trustedAgentId = String(args['trusted-autonomous-agent-id'] || '').trim();
+  const trustedTool = String(args['trusted-tool-type'] || '').trim();
+  return (
+    trustedAgentId === plan.agent.id &&
+    argTruthy(args['trusted-codex-escalation']) &&
+    trustedTool === 'codex' &&
+    plan.tool.type === 'codex' &&
+    plan.needsWeb === true
+  );
+}
+
 function trustedNativeLowRiskAction(args, plan, actionType) {
   const trustedAgentId = String(args['trusted-autonomous-agent-id'] || '').trim();
   const trustedAction = String(args['trusted-autonomous-action'] || '').trim();
@@ -940,29 +965,25 @@ function trustedNativeLowRiskAction(args, plan, actionType) {
   // Native only emits this for deterministic local autonomous agents. This keeps
   // a tampered plan from turning a low-risk file/notify action into key spend.
   if (trustedTool === 'local' && plan.tool.type === 'local') return true;
-  // b-2: web→Codex escalation. codex performs a broker-UNMEDIATED egress (user-
-  // signed-off limited exception), so unattended codex is gated MORE tightly than
-  // local: it runs only when native emits --trusted-codex-escalation (set only
-  // after native re-validates, from the agent card, that this is a needsWeb non-
-  // secret research agent) AND the trusted tool + plan tool are both 'codex' AND
-  // the plan is needsWeb. Any mismatch (tampered plan flipping tool/needsWeb, or a
-  // missing flag) stays fail-closed → unattendedPreflightFailure skips before the
-  // egress. Defence in depth: native is the authority; this re-checks the plan.
-  if (
-    argTruthy(args['trusted-codex-escalation']) &&
-    trustedTool === 'codex' &&
-    plan.tool.type === 'codex' &&
-    plan.needsWeb === true
-  ) {
-    return true;
-  }
+  if (trustedNativeCodexEscalation(args, plan)) return true;
   return false;
 }
 
 function unattendedPreflightFailure(args, plan) {
   if (!argTruthy(args.unattended)) return '';
   const actionType = plan.action.type;
-  if (actionType === '__suppressed__') return '';
+  if (actionType === '__suppressed__') {
+    // A suppressed (non-final orchestration) step still SPENDS its tool. A codex
+    // suppressed step performs the same broker-unmediated egress as a codex
+    // draft/notify, so it must clear the codex escalation grant too — otherwise a
+    // stale unattended suppressed+codex plan (e.g. an orchestration interrupted
+    // before the post-run restore) would egress ungranted. No draft/notify action
+    // to match here, so check the grant directly.
+    if (plan.tool.type === 'codex' && !trustedNativeCodexEscalation(args, plan)) {
+      return 'codex tool is not trusted for unattended PlanSpec execution';
+    }
+    return '';
+  }
   if (actionType !== 'draft' && actionType !== 'notify') {
     return `unsupported unattended PlanSpec action: ${actionType}`;
   }

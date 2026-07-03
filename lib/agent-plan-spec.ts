@@ -12,7 +12,15 @@ import {
 import { evaluateAgentActionCommand } from './agent-action-safety';
 import { buildAgentPolicy } from './agent-policy';
 
-export const PLAN_SPEC_SCHEMA_VERSION = 2;
+// v3 adds the 'codex' tool type (b-2): a web→Codex escalation step whose effect is
+// the broker `codex.exec` op (a broker-UNMEDIATED egress, user-signed-off limited
+// exception — spec 2026-07-03-b2-codex-exec-security-proposal.md). Bumping the
+// version fails-closed any v2 on-disk plan at the native gate so a codex plan can
+// never be run by an executor asset that predates codex support (re-materialize
+// regenerates it). Dormant here: buildAgentPlanSpec never routes to 'codex'; only
+// the foreground escalation ladder (inc3) constructs a codex plan, gated by the
+// native --trusted-codex-escalation arg for unattended runs.
+export const PLAN_SPEC_SCHEMA_VERSION = 3;
 export const PLAN_SPEC_KIND = 'shelly.agent.plan';
 
 export type PlanToolType =
@@ -21,6 +29,7 @@ export type PlanToolType =
   | 'perplexity'
   | 'cerebras'
   | 'groq'
+  | 'codex'
   | 'unsupported';
 
 export type PlanActionType = 'draft' | 'notify' | 'webhook' | 'cli' | '__suppressed__' | 'unsupported';

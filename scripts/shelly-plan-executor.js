@@ -14,7 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const PLAN_SPEC_SCHEMA_VERSION = 2;
+const PLAN_SPEC_SCHEMA_VERSION = 3;
 const PLAN_SPEC_KIND = 'shelly.agent.plan';
 
 const EXIT = {
@@ -40,6 +40,11 @@ const CONFIG_ENV_KEYS = new Set([
   'OBSIDIAN_VAULT_PATH',
   'SHELLY_AGENT_ACTION_APPROVAL_TIMEOUT_SECONDS',
   'WEBHOOK_TIMEOUT_SECONDS',
+  // b-2: optional explicit codex launcher path for the codex.exec op. Absent -> the
+  // broker resolves `codex` from PATH ($HOME/bin/codex), mirroring the .sh. Not a
+  // surface widening: an attacker who can write this app-private .env can already
+  // write $HOME/bin/codex (the PATH fallback), so pinning is no worse than status quo.
+  'SHELLY_CODEX_BIN',
 ]);
 
 const REDACT_PATTERNS = [
@@ -431,6 +436,52 @@ function extractModelContent(toolType, raw) {
     if (content.trim()) return content.trim();
   }
   throw new PlanFailure('model response did not contain assistant content', { handled: true });
+}
+
+// b-2: the 'codex' tool's model step. Unlike every HTTP tool (modelRequest +
+// brokerHttp), codex has no request body and no allowlisted egress — its effect is
+// the broker `codex.exec` op, which spawns `codex exec <prompt>` (a broker-
+// UNMEDIATED egress to OpenAI). The broker re-adds the exec-wrapper LD_PRELOAD to
+// the codex child ONLY (this executor and the broker node stay clean). Returns the
+// codex output text; maps the broker rc onto the same handled soft-failure contract
+// as brokerHttpBodyFile (rc 23 -> unavailable/transient, other -> error), so the
+// foreground ladder escalates/stops on the run-log status exactly as for a web tool.
+function codexModelResult(paths, opts, plan, config) {
+  const promptFile = path.join(paths.tmpDir, `plan-codex-prompt-${plan.agent.id}-${process.pid}.txt`);
+  const outFile = path.join(paths.tmpDir, `plan-codex-out-${plan.agent.id}-${process.pid}.txt`);
+  writeAtomic(promptFile, plan.prompt);
+  try {
+    const libDir = opts.libDir || process.env.SHELLY_LIB_DIR || '';
+    const args = [
+      '--op', 'codex.exec',
+      '--prompt-file', promptFile,
+      '--out', outFile,
+      '--audit-log', paths.brokerAuditFile,
+      '--agent-id', plan.agent.id,
+      '--home', paths.home,
+      '--timeout-seconds', String(plan.limits && plan.limits.timeoutSeconds ? plan.limits.timeoutSeconds : 600),
+    ];
+    if (libDir) args.push('--lib-dir', libDir);
+    // Optional explicit codex path (native pin / host test seam). Absent -> the
+    // broker resolves `codex` from PATH ($HOME/bin/codex), mirroring the .sh.
+    if (config.SHELLY_CODEX_BIN) args.push('--codex-bin', config.SHELLY_CODEX_BIN);
+    const rc = runBroker(paths, opts, args);
+    const out = readFile(outFile);
+    if (rc !== 0) {
+      const status = rc === 23 ? 'unavailable' : 'error';
+      throw new PlanFailure(`codex.exec failed rc=${rc}: ${redact(out).slice(0, 300)}`, {
+        status,
+        exitCode: EXIT.OK,
+        handled: true,
+      });
+    }
+    const text = String(out || '').trim();
+    if (!text) throw new PlanFailure('codex produced no output', { handled: true });
+    return text;
+  } finally {
+    try { fs.unlinkSync(promptFile); } catch (_) {}
+    try { fs.unlinkSync(outFile); } catch (_) {}
+  }
 }
 
 function brokerFsWrite(paths, opts, roots, dest, src) {
@@ -1097,9 +1148,16 @@ function run(args) {
   } catch (_) {}
 
   try {
-    const request = modelRequest(plan, config);
-    const response = brokerHttp(paths, opts, plan, request);
-    const resultText = extractModelContent(plan.tool.type, response);
+    // codex is not an HTTP tool: its model step is the broker codex.exec spawn, not
+    // modelRequest/brokerHttp. Everything after (needsWeb guard, dispatch) is identical.
+    let resultText;
+    if (plan.tool.type === 'codex') {
+      resultText = codexModelResult(paths, opts, plan, config);
+    } else {
+      const request = modelRequest(plan, config);
+      const response = brokerHttp(paths, opts, plan, request);
+      resultText = extractModelContent(plan.tool.type, response);
+    }
     writeAtomic(paths.resultFile, resultText + (resultText.endsWith('\n') ? '' : '\n'));
     // needsWeb North Star guard (mirrors the .sh no-URL soft-failure): a research
     // collection that produced no primary-source link is a soft failure, not a green

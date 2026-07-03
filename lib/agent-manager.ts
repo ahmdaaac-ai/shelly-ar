@@ -288,7 +288,7 @@ async function materializeAgent(
   // passes false so we don't re-issue an (idempotent but redundant) fact write
   // for each one. Recall is always re-applied so the baked prompt stays fresh.
   persistFacts = true,
-  runOpts: { suppressAction?: boolean; suppressErrorNotification?: boolean; autonomousCloudConsent?: boolean; autonomousCloudStop?: boolean; suppressWebCodexBake?: boolean } = {}
+  runOpts: { suppressAction?: boolean; suppressErrorNotification?: boolean; autonomousCloudConsent?: boolean; autonomousCloudStop?: boolean; suppressWebCodexBake?: boolean; attended?: boolean } = {}
 ): Promise<void> {
   // Phase 1 memory: persist the "remember that …" fact (idempotent) BEFORE recall
   // so it is immediately recallable, then bake recalled notes + a reused skill
@@ -574,6 +574,11 @@ async function runLadderAttempts(
       // This loop pins ONE tool per attempt and owns escalation; don't also bake
       // an in-shell web→Codex fallback (it would run Codex twice).
       suppressWebCodexBake: true,
+      // A human drove this run (Run now / @agent) and is in-app to answer
+      // escalations — bake unattended:false so the driver keeps the escalation
+      // wait. The post-ladder restore re-writes the stored script WITHOUT this
+      // flag (unattended:true) for the alarm/native fires.
+      attended: true,
     });
     await TerminalEmulator.runAgent(agentId);
     await waitForAgentRunCompletion(runCommand, agentId, {

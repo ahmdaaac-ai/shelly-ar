@@ -137,7 +137,7 @@ export function sanitizeOutputTemplate(template: string | null | undefined): str
  * Generate a per-agent script: run-agent-{id}.sh
  * All values pre-computed in TypeScript, embedded as bash string literals.
  */
-export function generateRunScript(agent: Agent, opts: { suppressAction?: boolean; suppressErrorNotification?: boolean; autonomousCloudConsent?: boolean; autonomousCloudStop?: boolean; suppressWebCodexBake?: boolean } = {}): string {
+export function generateRunScript(agent: Agent, opts: { suppressAction?: boolean; suppressErrorNotification?: boolean; autonomousCloudConsent?: boolean; autonomousCloudStop?: boolean; suppressWebCodexBake?: boolean; attended?: boolean } = {}): string {
   const { home, tmpDir, locksDir, logsDir, envFile } = paths();
   const agentId = agent.id;
   const resultFile = `${tmpDir}/agent-result-${agentId}.md`;
@@ -238,7 +238,14 @@ export function generateRunScript(agent: Agent, opts: { suppressAction?: boolean
   // policy here (level from agent.autonomyLevel; default L2) and hand it to the
   // driver via --policy-json so a configured L1/L3 agent isn't silently run at L2.
   // canonicalRoot is re-anchored to the driver's --cwd at run time, so home is fine.
-  const agentPolicyJson = JSON.stringify(buildAgentPolicy(agent, home));
+  //
+  // DEFERRED #2 境界: attended is set ONLY by the foreground TS ladder (a human
+  // is in-app to answer escalations). Every other materialization — install,
+  // restore, startup repair, consent re-bake — writes the STORED script that the
+  // AlarmManager fire / native one-tap runs read, so it bakes unattended:true
+  // and the driver declines a gray verdict immediately (after grant consumption)
+  // instead of leaning on the escalation timeout.
+  const agentPolicyJson = JSON.stringify(buildAgentPolicy(agent, home, { unattended: opts.attended !== true }));
   let toolCommand = generateToolCommand(tool, escapedPrompt, agent.prompt, {
     autonomous: agent.autonomous === true,
     policyJson: agentPolicyJson,

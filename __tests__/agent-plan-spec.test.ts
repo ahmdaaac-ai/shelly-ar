@@ -97,6 +97,23 @@ describe('Agent PlanSpec v1', () => {
     expect(serialized).not.toContain('Bearer ');
   });
 
+  it('bakes the shared research-collection contract (incl. Japanese output directive) for needsWeb agents (C-3 parity)', () => {
+    // The PlanSpec executor prompt must match the legacy .sh contract so research output
+    // is equivalent under the C-3 default flip (buildExecutorPrompt reuses the shared
+    // buildResearchCollectionPrompt helper).
+    const jp = buildAgentPlanSpec(agent({ prompt: '最新のAIニュースを出典URL付きで収集して' }));
+    expect(jp.prompt).toContain('OUTPUT LANGUAGE (REQUIRED)');
+    expect(jp.prompt).toContain('research-collection agent. EXECUTE this task NOW using live web search');
+    expect(jp.prompt).toContain('最新のAIニュースを出典URL付きで収集して');
+
+    const en = buildAgentPlanSpec(agent({ prompt: 'collect the latest AI news with source URLs' }));
+    expect(en.prompt).toContain('research-collection agent. EXECUTE this task NOW');
+    expect(en.prompt).not.toContain('OUTPUT LANGUAGE'); // English task → no JP directive
+
+    const nonWeb = buildAgentPlanSpec(agent({ prompt: 'say hello' }));
+    expect(nonWeb.prompt).toBe('say hello'); // non-needsWeb → raw prompt, no contract
+  });
+
   it('validates schema version and agent id', () => {
     const spec = buildAgentPlanSpec(agent());
     expect(validateAgentPlanSpec(spec).ok).toBe(true);

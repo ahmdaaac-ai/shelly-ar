@@ -5,6 +5,7 @@ import { resolveForAutonomous } from './agent-credential-policy';
 import { resolveAgentRoute, toolChoiceToLabel } from './agent-tool-router';
 import {
   agentUsesStudioContext,
+  buildResearchCollectionPrompt,
   computeAgentSlug,
   sanitizeOutputTemplate,
   selectAutonomousLocalModel,
@@ -281,13 +282,10 @@ function toPlanTool(tool: ToolChoice, unsupportedReason?: string): AgentPlanSpec
 function buildExecutorPrompt(prompt: string): string {
   const signals = detectRouteSignals(prompt);
   if (!signals.needsWeb) return prompt;
-  return [
-    'You are a research-collection agent. Execute this task now.',
-    'Return only a Markdown bullet list with real primary-source URLs.',
-    '',
-    'Task:',
-    prompt,
-  ].join('\n');
+  // C-3 parity closure: use the SAME research-collection contract as the legacy .sh
+  // (Japanese output directive + detailed primary-source bullet-list rules) so the
+  // PlanSpec executor produces equivalent research output. Shared helper = no drift.
+  return buildResearchCollectionPrompt(prompt);
 }
 
 export function validateAgentPlanSpec(value: unknown): { ok: true; spec: AgentPlanSpecV1 } | { ok: false; reason: string } {

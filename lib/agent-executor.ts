@@ -137,6 +137,22 @@ export function sanitizeOutputTemplate(template: string | null | undefined): str
  * Generate a per-agent script: run-agent-{id}.sh
  * All values pre-computed in TypeScript, embedded as bash string literals.
  */
+/**
+ * The needsWeb research-collection contract prepended to a collection agent's prompt:
+ * a forceful Japanese-output directive for a Japanese task (deep-research models
+ * otherwise answer in English even for a JP task), plus a strict primary-source
+ * bullet-list contract. Pure function of the prompt. SHARED by the legacy .sh
+ * (generateRunScript) and the PlanSpec executor prompt (agent-plan-spec.buildExecutorPrompt)
+ * so the two paths never drift (C-3 parity closure). Source URLs stay verbatim.
+ */
+export function buildResearchCollectionPrompt(prompt: string): string {
+  const taskIsJapanese = /[ぁ-んァ-ヶ一-龥]/.test(prompt);
+  const languageDirective = taskIsJapanese
+    ? 'OUTPUT LANGUAGE (REQUIRED): Write the ENTIRE response in Japanese (日本語). Any non-Japanese source material MUST be translated into natural Japanese and summarised in Japanese — never leave English paragraphs. Source URLs stay verbatim.\n\n'
+    : '';
+  return languageDirective + 'You are a research-collection agent. EXECUTE this task NOW using live web search — do NOT describe, design, or plan a workflow, and do NOT explain how it could be done. Return ONLY a Markdown bullet list, one line per source, each formatted exactly as:\n- [title](primary_source_url) — concise summary (max 200 characters)\nRules: include at least one item; cite real, verifiable PRIMARY-source URLs (papers, official sites, journals), never search-engine or aggregator links; output no preamble, headings, or closing remarks — only the list.\n\nTask:\n' + prompt;
+}
+
 export function generateRunScript(agent: Agent, opts: { suppressAction?: boolean; suppressErrorNotification?: boolean; autonomousCloudConsent?: boolean; autonomousCloudStop?: boolean; suppressWebCodexBake?: boolean } = {}): string {
   const { home, tmpDir, locksDir, logsDir, envFile } = paths();
   const agentId = agent.id;
@@ -224,14 +240,10 @@ export function generateRunScript(agent: Agent, opts: { suppressAction?: boolean
   // the whole answer in Japanese and TRANSLATE non-Japanese source material — language
   // is orthogonal to the report format the model insists on, so it honours this even
   // when it ignores the "bullet list only" shape. (Source URLs stay verbatim.)
-  const taskIsJapanese = /[ぁ-んァ-ヶ一-龥]/.test(agent.prompt);
-  const languageDirective = taskIsJapanese
-    ? 'OUTPUT LANGUAGE (REQUIRED): Write the ENTIRE response in Japanese (日本語). Any non-Japanese source material MUST be translated into natural Japanese and summarised in Japanese — never leave English paragraphs. Source URLs stay verbatim.\n\n'
-    : '';
-  const collectionContract = promptSignals.needsWeb
-    ? languageDirective + 'You are a research-collection agent. EXECUTE this task NOW using live web search — do NOT describe, design, or plan a workflow, and do NOT explain how it could be done. Return ONLY a Markdown bullet list, one line per source, each formatted exactly as:\n- [title](primary_source_url) — concise summary (max 200 characters)\nRules: include at least one item; cite real, verifiable PRIMARY-source URLs (papers, official sites, journals), never search-engine or aggregator links; output no preamble, headings, or closing remarks — only the list.\n\nTask:\n'
-    : '';
-  const escapedPrompt = (collectionContract + agent.prompt).replace(/'/g, "'\\''");
+  // needsWeb collection agents get the shared research-collection contract (Japanese
+  // output directive + primary-source bullet-list rules); others use the raw prompt.
+  // Shared with the PlanSpec executor via buildResearchCollectionPrompt (no drift).
+  const escapedPrompt = (promptSignals.needsWeb ? buildResearchCollectionPrompt(agent.prompt) : agent.prompt).replace(/'/g, "'\\''");
   const injectStudioContext = agentUsesStudioContext(agent);
 
   // B2 §6: the driver gates on the agent's configured autonomy level. Build the

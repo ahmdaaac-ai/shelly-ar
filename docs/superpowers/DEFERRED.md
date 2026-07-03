@@ -112,7 +112,7 @@
 1. ✅ **クラウドキー欠如のフォールバック（P1）** — **解消（commit 9af5096）**。`resolveEscalationLadder` にキー preflight を追加: `ladderEnvFromDisk` が PERPLEXITY_API_KEY / GEMINI_API_KEY も読み（クリア済み `KEY=''` は「無し」判定）、auto スコアラー選択の primary がキー無しなら ladder から drop → local 先頭に degrade。web-mandatory はキー無し web primary を飛ばして Codex 直行（local は幻覚するので除外を維持）。明示設定ツールは従来どおり保持（missing-key エラーが設定不備のシグナル）。unknown は present 扱い（使える backend を誤 skip しない）。自律境界は不変（候補を削る方向にのみ作用、エージェントレビュー済み）。
 2. **Qwen-0.8B 分類の任意導入（P2）** — 現状はヒューリスティックのみ（/goal は許容）。決定論ヒューリスティックで足りるか実運用で測ってから。
 3. ✅ **キーワード集合の重複（P2）** — **解消（commit fc49de2）**。scorer（`agent-router-scoring.ts`）の配列を export し `suggestTool`（`agent-tool-router.ts`）が単一の真実の情報源として再利用（旧ローカル配列は全て新配列のスーパーセットで検出漏れなし、語境界安全マッチも継承）。レビューで一度 regression（Academic 優先度が広い `RESEARCH_KW` を誤 import し `runOn:'cloud'` 経路で `出典`/`調べ` が有料 Perplexity に誤ルートされ得た)を検出・即修正 → 狭い `ACADEMIC_WEB_KW` に訂正。
-4. **カタカナ code キーワード（P3）** — プルリク/レビュー 等が未対応で general に落ちる（安全側）。
+4. ✅ **カタカナ code キーワード（P3）** — **解消（commit 3156db2）**。`CODE_KW` に プルリク/プルリクエスト/レビュー/コミット/マージ/イシュー を追加。他配列（PROSE_KW/TRANSFORM_KW/RESEARCH_KW/ACADEMIC_WEB_KW）との重複なしを確認済み。G4 のキーワード統合により `suggestTool` にも自動反映。
 
 **Why not now**: スコアリング・可視化・on-device-first・ハードガード優先という Phase 2b の核心は立証済み。クラウドキー fallback は G5/G6 後に着手（実害は cloud キー未設定ユーザーの genuine-research 時のみ）。
 

@@ -111,7 +111,7 @@
 **後回し**:
 1. ✅ **クラウドキー欠如のフォールバック（P1）** — **解消（commit 9af5096）**。`resolveEscalationLadder` にキー preflight を追加: `ladderEnvFromDisk` が PERPLEXITY_API_KEY / GEMINI_API_KEY も読み（クリア済み `KEY=''` は「無し」判定）、auto スコアラー選択の primary がキー無しなら ladder から drop → local 先頭に degrade。web-mandatory はキー無し web primary を飛ばして Codex 直行（local は幻覚するので除外を維持）。明示設定ツールは従来どおり保持（missing-key エラーが設定不備のシグナル）。unknown は present 扱い（使える backend を誤 skip しない）。自律境界は不変（候補を削る方向にのみ作用、エージェントレビュー済み）。
 2. **Qwen-0.8B 分類の任意導入（P2）** — 現状はヒューリスティックのみ（/goal は許容）。決定論ヒューリスティックで足りるか実運用で測ってから。
-3. **キーワード集合の重複（P2）** — scorer（CODE_KW 等）と `suggestTool`（CODE_KEYWORDS 等）が別々。drift しうるので将来統合。
+3. ✅ **キーワード集合の重複（P2）** — **解消（commit fc49de2）**。scorer（`agent-router-scoring.ts`）の配列を export し `suggestTool`（`agent-tool-router.ts`）が単一の真実の情報源として再利用（旧ローカル配列は全て新配列のスーパーセットで検出漏れなし、語境界安全マッチも継承）。レビューで一度 regression（Academic 優先度が広い `RESEARCH_KW` を誤 import し `runOn:'cloud'` 経路で `出典`/`調べ` が有料 Perplexity に誤ルートされ得た)を検出・即修正 → 狭い `ACADEMIC_WEB_KW` に訂正。
 4. **カタカナ code キーワード（P3）** — プルリク/レビュー 等が未対応で general に落ちる（安全側）。
 
 **Why not now**: スコアリング・可視化・on-device-first・ハードガード優先という Phase 2b の核心は立証済み。クラウドキー fallback は G5/G6 後に着手（実害は cloud キー未設定ユーザーの genuine-research 時のみ）。
@@ -122,7 +122,7 @@
 **状態**: G3（スキルレジストリ）をコア実機 PASS して main にマージ済み（PR #87, build 1594）。蒸留 save ゲート / SKILLS UI / Vault ミラー / **日本語 reuse マッチ（CJK バイグラム tokenizer）+ レシピ注入** / success-count / no-cloud-leak を立証。
 
 **後回し**:
-1. **one-shot `@agent` の skill 保存** — 現状 save 提案は scheduled の Run now のみ。one-shot（ephemeral 削除）経路では蒸留提案が出ない。最も一般的な会話フローなので、one-shot 成功時に gated 提案を足す価値あり。
+1. ✅ **one-shot `@agent` の skill 保存** — **解消（commit de59478）**。`offerSkillSave` を共有 hook `hooks/use-skill-save-offer.ts` に抽出(純粋ゲート `shouldOfferSkillSave` + Alert/distill/write の React hook)。Sidebar の Run now 経路(既存意味論そのまま)と one-shot `@agent` 経路(エージェント削除前にローカル変数から値を組み立てて提案)の両方から呼ばれる。
 2. **セマンティック / 埋め込みマッチ** — 現状は tag/keyword + CJK バイグラム overlap。ローカル埋め込みでの類似検索は未実装。
 3. **スキルのアプリ内編集** — 現状は閲覧 / 削除のみ。trigger/prompt の編集 UI なし。
 4. **tokenizer のカバレッジ境界** — 半角カナ（U+FF61–FF9F）・CJK 拡張B（補助面）は未対応。通常の JP 入力では問題ないが既知境界。

@@ -31,6 +31,13 @@ object AgentRuntime {
     private const val CURRENT_SCRIPT_VERSION = 12
     private const val CURRENT_PLAN_SPEC_VERSION = 3
 
+    // C-3 strangler default-flip (SHELLY_PLAN_EXECUTOR_AGENT_ID=*): the plan tool/action
+    // shapes the PlanSpec executor is device-verified to handle. Any plan outside these
+    // (ab-article-eval/auto/cli-driver tools serialize to 'unsupported') stays on the
+    // legacy .sh automatically, so the default flip never routes an unrunnable plan.
+    private val PLAN_EXECUTOR_TOOLS = setOf("local", "gemini-api", "perplexity", "cerebras", "groq", "codex")
+    private val PLAN_EXECUTOR_ACTIONS = setOf("draft", "notify", "webhook", "cli", "__suppressed__")
+
     private data class TrustedPlanLaunch(
         val actionType: String,
         val toolType: String,
@@ -53,7 +60,7 @@ object AgentRuntime {
         }
         val bashPath = LibExtractor.getBashPath(appContext)
 
-        if (shouldRunPlanExecutor(homeDir, agentId)) {
+        if (shouldRunPlanExecutor(homeDir, agentId, unattended)) {
             return runPlanAgent(appContext, homeDir, libDir, bashPath, agentId, unattended)
         }
 
@@ -411,10 +418,42 @@ object AgentRuntime {
         }
     }
 
-    private fun shouldRunPlanExecutor(homeDir: File, agentId: String): Boolean {
+    private fun shouldRunPlanExecutor(homeDir: File, agentId: String, unattended: Boolean): Boolean {
         val flags = readAgentEnvFlags(homeDir)
         if (!isTruthy(flags["SHELLY_PLAN_EXECUTOR"])) return false
-        return flags["SHELLY_PLAN_EXECUTOR_AGENT_ID"] == agentId
+        val target = (flags["SHELLY_PLAN_EXECUTOR_AGENT_ID"] ?: "").trim()
+        // Exact-agent canary (unchanged): run the executor for this one agent only.
+        if (target.isNotEmpty() && target != "*") return target == agentId
+        // Blank target = inert: no default flip, everyone stays on the legacy .sh.
+        if (target.isEmpty()) return false
+        // C-3 strangler default flip (target == "*"): the executor becomes the default
+        // for any agent whose materialized plan is a device-verified shape; unrunnable
+        // plans (unsupported tool/action) fall through to the still-generated .sh.
+        return planExecutorEligible(homeDir, agentId, unattended)
+    }
+
+    private fun planExecutorEligible(homeDir: File, agentId: String, unattended: Boolean): Boolean {
+        val plan = File(homeDir, ".shelly/agents/plans/plan-agent-$agentId.json")
+        if (!plan.isFile) return false
+        if (readPlanSpecVersion(plan) != CURRENT_PLAN_SPEC_VERSION) return false
+        val toolType = readPlanSpecToolType(plan)
+        val actionType = readPlanSpecActionType(plan)
+        if (toolType !in PLAN_EXECUTOR_TOOLS) return false
+        if (actionType !in PLAN_EXECUTOR_ACTIONS) return false
+        // Carve-out: an UNATTENDED codex+needsWeb research run stays on the .sh until the
+        // native codex-grant emission is device-confirmed. Until then the executor would
+        // fail-closed before egress (safe but non-functional); the .sh keeps web→Codex
+        // working. Attended codex is fine (its draft routes through interactive approval).
+        if (unattended && toolType == "codex" && readPlanSpecNeedsWeb(plan)) return false
+        return true
+    }
+
+    private fun readPlanSpecActionType(plan: File): String {
+        return try {
+            JSONObject(plan.readText()).optJSONObject("action")?.optString("type").orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     private fun trustedPlanLaunch(homeDir: File, agentId: String, plan: File, unattended: Boolean): TrustedPlanLaunch? {

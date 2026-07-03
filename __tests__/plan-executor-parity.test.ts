@@ -38,10 +38,29 @@ describe('shelly-plan-executor.js parity', () => {
     expect(agentRuntime).toContain(`private const val CURRENT_PLAN_SPEC_VERSION = ${PLAN_SPEC_SCHEMA_VERSION}`);
   });
 
-  it('gates the canary by both flag and target agent id', () => {
+  it('gates the canary by flag + exact agent id, with a "*" default-flip category (C-3 inc1)', () => {
     expect(agentRuntime).toContain('SHELLY_PLAN_EXECUTOR');
     expect(agentRuntime).toContain('SHELLY_PLAN_EXECUTOR_AGENT_ID');
-    expect(agentRuntime).toContain('return flags["SHELLY_PLAN_EXECUTOR_AGENT_ID"] == agentId');
+    // Exact-agent canary preserved: a concrete id still routes only that agent.
+    expect(agentRuntime).toContain('if (target.isNotEmpty() && target != "*") return target == agentId');
+    // Blank target stays inert (no flip); "*" delegates to plan-shape eligibility.
+    expect(agentRuntime).toContain('if (target.isEmpty()) return false');
+    expect(agentRuntime).toContain('planExecutorEligible(homeDir, agentId, unattended)');
+  });
+
+  it('the default flip only routes executor-supported plan shapes, with an unattended-codex carve-out (C-3 inc1)', () => {
+    // ab-article-eval serializes to tool.type "unsupported" (no executor case) and is NOT
+    // in PLAN_EXECUTOR_TOOLS, so the "*" flip leaves it on the legacy .sh; any future
+    // unsupported shape is excluded the same way. Unattended codex+needsWeb stays on .sh
+    // until the native codex-grant emission is device-confirmed.
+    expect(agentRuntime).toContain('PLAN_EXECUTOR_TOOLS');
+    expect(agentRuntime).toContain('PLAN_EXECUTOR_ACTIONS');
+    expect(agentRuntime).toContain('if (toolType !in PLAN_EXECUTOR_TOOLS) return false');
+    expect(agentRuntime).toContain('if (actionType !in PLAN_EXECUTOR_ACTIONS) return false');
+    expect(agentRuntime).toContain('if (unattended && toolType == "codex" && readPlanSpecNeedsWeb(plan)) return false');
+    // The .sh must still be generated so the flip is reversible (flag off → .sh).
+    const agentManager = fs.readFileSync(path.join(root, 'lib', 'agent-manager.ts'), 'utf8');
+    expect(agentManager).toContain('writeFileCommand(scriptPath, generateRunScript(');
   });
 
   it('passes native trust state separately from the untrusted plan file', () => {

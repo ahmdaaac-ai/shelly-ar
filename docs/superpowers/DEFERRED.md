@@ -83,7 +83,8 @@
 
 **Follow-up（non-blocking）**:
 - ~~orchestration ステップ内の昇格未配線~~ → ✅ **解消（commit 8fb8926, N3）**。`runLadderAttempts` を抽出し各ステップをラダーに通すので、収集ステップが Gemini(grounded)→Codex に昇格する。
-- **N1 スケジュール .sh のクラウド解錠が前景のみ**: consent ありの自律 Web は前景(@agent/RUN NOW)では Gemini 優先に乗るが、**スケジュール発火が読む on-disk .sh は materialize 時の consent を焼き込む**ため、(a) 設定トグル後に全自律エージェントの再 materialize が要る、(b) スケジュール .sh 内の Gemini→Codex 連鎖が無い（429 で当該回 error→次スケジュール再試行）。前景は完全動作。スケジュール完全無人化の最後の一手として、トグル時の再 materialize ＋ in-script クラウド fallback を P1 follow-up に。
+- ✅ **N1 スケジュール .sh のクラウド解錠が前景のみ** → **解消**。(b) スケジュール .sh 内の Gemini→Codex 連鎖と install/repair 経路の consent 読み込みは **commit b1dfb13（v7.0.0, PR #91）の `bakeWebCodexLadder` + materializeAgent のディスク consent 読み**で実装済みだった（この記述が stale）。(a) 設定トグル後の再 materialize は **commit 9af5096** で解消: consent トグル（SettingsDropdown / ConfigTUI）が `.env` flush 成功後に `rematerializeAutonomousAgents` を呼び、全自律エージェント（**無効化中も含む** — 再有効化は re-materialize しないため、無効化中の consent 取り消しが焼き込み script に残る穴をレビューで検出・封止）の .sh を即時再 bake。アラームは不変。
+- **materializeAgent の .sh 上書きが非 atomic（P2, follow-up）**: `writeFileCommand` は `cat > path`（tmp+mv でない）。実行中の .sh をトグル起点の再 bake が truncate すると garbled-run の古典ハザード（startup repair / ladder override にも元からある既存クラス。injection ではない）。`writeFileCommand` を tmp+`mv` の atomic write にする。2026-07-03 のエージェントレビューで指摘。
 - ~~デフォルト Gemini モデルの更新~~ → ✅ **解消（commit 41ebb39）**。実機検証で `gemini-2.0-flash` 無料枠 = `limit:0`、`gemini-2.5-flash` = 無料枠あり + grounding 動作（groundingMetadata + 実在出典URL + webSearchQueries 取得）を確認。デフォルトを 2.5-flash に更新。これで web routing が無料枠ユーザーで end-to-end 成立。
 
 **戻す条件**: 上記 1〜3 を build 203428c 以降で実機 PASS → ✅ + 確認 build 番号を付ける。
@@ -108,7 +109,7 @@
 **状態**: G4（Layer-2 スコアリングルーター）をコア実機 PASS して main にマージ済み（PR #88, build 1597 系）。スコアラーが実機で稼働（Scores 行 + Why: Layer-2 scorer + confidence + 4候補）、on-device-first（ニュース要約 → transform → Local）を立証。ハードガード優先・オフライン決定論はレビュー + 単体テストで担保。
 
 **後回し**:
-1. **クラウドキー欠如のフォールバック（P1）** — auto-scorer がキー未設定の cloud バックエンド（Perplexity / Gemini）を選ぶと、実行時にエラーで止まり **local に degrade しない**（autonomous 経路は事前に api-key を拒否するが auto 経路には無い）。`resolveAgentRoute` で cloud 候補のキー可用性を見て、無ければ local に落とす preflight が望ましい。実機で genuine-research → Perplexity がキー無しで失敗するのを確認済み。
+1. ✅ **クラウドキー欠如のフォールバック（P1）** — **解消（commit 9af5096）**。`resolveEscalationLadder` にキー preflight を追加: `ladderEnvFromDisk` が PERPLEXITY_API_KEY / GEMINI_API_KEY も読み（クリア済み `KEY=''` は「無し」判定）、auto スコアラー選択の primary がキー無しなら ladder から drop → local 先頭に degrade。web-mandatory はキー無し web primary を飛ばして Codex 直行（local は幻覚するので除外を維持）。明示設定ツールは従来どおり保持（missing-key エラーが設定不備のシグナル）。unknown は present 扱い（使える backend を誤 skip しない）。自律境界は不変（候補を削る方向にのみ作用、エージェントレビュー済み）。
 2. **Qwen-0.8B 分類の任意導入（P2）** — 現状はヒューリスティックのみ（/goal は許容）。決定論ヒューリスティックで足りるか実運用で測ってから。
 3. **キーワード集合の重複（P2）** — scorer（CODE_KW 等）と `suggestTool`（CODE_KEYWORDS 等）が別々。drift しうるので将来統合。
 4. **カタカナ code キーワード（P3）** — プルリク/レビュー 等が未対応で general に落ちる（安全側）。
@@ -137,7 +138,7 @@
 1. **スケジュール fire の自動 result 取り込み** — 現状 `captureRunMemory` は TS 経路（runAgentNow / Run now）のみ。native のスケジュール発火には TS post-run フックが無いため、定期実行は結果を自動記憶しない（recall 側はスクリプトに焼かれるので効く）。native 側 finish フックか、次回 materialize 時の結果ログ取り込みで対応。
 2. **セマンティック / 埋め込み recall** — 現状は tag/keyword overlap + recency のオフライン score のみ。ローカル埋め込みでの類似検索は未実装。
 3. **per-fire recall 鮮度** — recall は materialize 時にスクリプトへ焼かれる。スケジュール agent はインストール/起動修復時点の記憶で固定され、毎発火で再読込しない。頻繁に記憶が変わる用途では stale になりうる。
-4. **name strip の漏れ** — 「覚えておいて」等の memory マーカーが PROJECT NAME に残る（表示のみ、動作影響なし）。`NAME_STRIP_RE` にマーカーを追加して整形。
+4. ✅ **name strip の漏れ** — **解消（commit e7a3175）**。`NAME_STRIP_RE` に JP/EN の memory マーカー（覚えておいて系 / remember that / don't forget / keep in mind / note that）を追加。表示名は fact を残しトリガー句を落とす（テスト付き）。
 
 **Why not now**: 記憶の書き込み・想起・UI・on-device 経路という Phase 1 の核心は立証済み。上記は品質/網羅性の上積みで、G3（スキル）の価値が勝る。
 
@@ -2062,6 +2063,7 @@ claude() {
 
 ## History
 
+- **2026-07-03**: 実機不要範囲の P1/P3 を 3 件着地（エージェントレビュー必須ループ遵守、指摘 4 件全修正）。① G4 P1 クラウドキー欠如 preflight（9af5096）: ladder が .env のキー可用性を見て keyless primary を事前 drop、`KEY=''`（クリア済み）も「無し」判定、単一要素 ladder の script 復元条件も修正。② N1 follow-up（9af5096）: consent トグル → `.env` flush 成功後に全自律エージェント（無効化中含む）を即時再 materialize。(b) in-script Gemini→Codex 連鎖は b1dfb13 で実装済みと判明（記述 stale を訂正）。③ G2 P3 name strip 漏れ（e7a3175）。レビュー指摘の「materializeAgent 非 atomic write」を P2 follow-up として新規登録。
 - **2026-06-23**: ユーザーとの設計対話で「fork-first plugin ecosystem」文化と ③ capability ladder を合意・記録（`### 🔭 Vision` 節）。本家クリーン維持 / 各自フォークで自律エージェント自由構築 / 良機能は PR 採用。機能を skill/agent/script/MCP として足せば公式アプデを無痛で生き延びる、を設計原則に。③a（ローカル ctx fit, commit 0202380）着地。README は最終的に fork 文化を明記（→ sync）。
 - **2026-04-14**: 初版作成。v0.1.0 スモークテスト中の発見を整理。コードレビュー / セキュリティ / アーキテクチャ / A11y / 競合 5 エージェントの指摘のうち、出荷ブロッカーではない項目をすべて P1-P3 に振り分け。
 - **2026-04-14**: Task 5 スモークテスト時にユーザーから「戻るボタン」「モデル自動検出」「自動セットアップ」の 3 つの追加要望あり → BACK ボタン (P1)、モデル自動検出強化 (P1)、自動 Recommended セットアップ (P2) として登録。

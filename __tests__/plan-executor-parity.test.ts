@@ -116,4 +116,20 @@ describe('shelly-plan-executor.js parity', () => {
     expect(fs.readFileSync(scriptCopy, 'utf8')).toContain(guard);
     expect(fs.readFileSync(assetCopy, 'utf8')).toContain(guard);
   });
+
+  it('emits the codex-escalation grant only for an unattended codex+needsWeb plan (b-2 inc3b)', () => {
+    const executorSrc = fs.readFileSync(scriptCopy, 'utf8');
+    // Native reads the codex decision from the version+agentId-gated PLAN (codex is a
+    // per-attempt ladder decision, absent from the agent card) and emits the grant
+    // ONLY when unattended — attended codex routes its draft through interactive
+    // approval, so no auto-approving grant is emitted.
+    expect(agentRuntime).toContain('--trusted-codex-escalation 1');
+    expect(agentRuntime).toContain('readPlanSpecToolType(plan) == "codex"');
+    expect(agentRuntime).toContain('readPlanSpecNeedsWeb(plan)');
+    expect(agentRuntime).toContain('if (unattended &&');
+    // The executor gate consumes it, conjoined with the codex tool + needsWeb re-check.
+    expect(executorSrc).toContain("argTruthy(args['trusted-codex-escalation'])");
+    expect(executorSrc).toContain("trustedTool === 'codex' &&");
+    expect(executorSrc).toContain('plan.needsWeb === true');
+  });
 });

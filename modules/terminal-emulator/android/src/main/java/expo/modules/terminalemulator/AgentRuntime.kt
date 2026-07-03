@@ -33,7 +33,10 @@ object AgentRuntime {
 
     private data class TrustedPlanLaunch(
         val actionType: String,
-        val toolType: String
+        val toolType: String,
+        /** b-2: emit --trusted-codex-escalation so the executor permits an unattended
+         *  broker-unmediated codex egress. Set only for an unattended codex+needsWeb run. */
+        val codexEscalation: Boolean = false
     )
 
     fun runAgent(context: Context, agentId: String, unattended: Boolean = false): AgentRunResult {
@@ -198,7 +201,7 @@ object AgentRuntime {
             NotificationDispatcher(context).notifyAgentResult(agentId, "error", message)
             return AgentRunResult(agentId, 127, "", message)
         }
-        val trustedLaunch = trustedPlanLaunch(homeDir, agentId)
+        val trustedLaunch = trustedPlanLaunch(homeDir, agentId, plan, unattended)
 
         val command = buildString {
             append("export PATH=")
@@ -253,10 +256,13 @@ object AgentRuntime {
                 append(shellQuote(trustedLaunch.actionType))
                 append(" --trusted-tool-type ")
                 append(shellQuote(trustedLaunch.toolType))
+                if (trustedLaunch.codexEscalation) {
+                    append(" --trusted-codex-escalation 1")
+                }
             }
         }
 
-        Log.i(TAG, "Agent $agentId starting via PlanSpec executor plan=$planPath version=$planVersion unattended=$unattended trustedAction=${trustedLaunch?.actionType ?: "-"} trustedTool=${trustedLaunch?.toolType ?: "-"}")
+        Log.i(TAG, "Agent $agentId starting via PlanSpec executor plan=$planPath version=$planVersion unattended=$unattended trustedAction=${trustedLaunch?.actionType ?: "-"} trustedTool=${trustedLaunch?.toolType ?: "-"} codexEscalation=${trustedLaunch?.codexEscalation ?: false}")
         val actionApprovalNotifierStop = AtomicBoolean(false)
         val actionApprovalNotifier = startActionApprovalNotifier(context, actionApprovalNotifierStop)
         val result = try {
@@ -389,13 +395,29 @@ object AgentRuntime {
         }
     }
 
+    private fun readPlanSpecToolType(plan: File): String {
+        return try {
+            JSONObject(plan.readText()).optJSONObject("tool")?.optString("type").orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun readPlanSpecNeedsWeb(plan: File): Boolean {
+        return try {
+            JSONObject(plan.readText()).optBoolean("needsWeb", false)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun shouldRunPlanExecutor(homeDir: File, agentId: String): Boolean {
         val flags = readAgentEnvFlags(homeDir)
         if (!isTruthy(flags["SHELLY_PLAN_EXECUTOR"])) return false
         return flags["SHELLY_PLAN_EXECUTOR_AGENT_ID"] == agentId
     }
 
-    private fun trustedPlanLaunch(homeDir: File, agentId: String): TrustedPlanLaunch? {
+    private fun trustedPlanLaunch(homeDir: File, agentId: String, plan: File, unattended: Boolean): TrustedPlanLaunch? {
         val agentFile = File(homeDir, ".shelly/agents/$agentId.json")
         if (!agentFile.isFile) return null
         return try {
@@ -407,15 +429,32 @@ object AgentRuntime {
                 ?.takeIf { it.isNotBlank() }
                 ?: "draft"
             if (actionType != "draft" && actionType != "notify") return null
-            val toolType = json.optJSONObject("tool")
+            val cardToolType = json.optJSONObject("tool")
                 ?.optString("type")
                 ?.takeIf { it.isNotBlank() }
                 ?: return null
-            // Phase 0 canary only trusts deterministic local unattended effects.
-            // Cloud/web/auto routes stay manual-gated until PlanSpec integrity is
+            // Phase 0 canary trusts deterministic local unattended effects.
+            if (cardToolType == "local") {
+                return TrustedPlanLaunch(actionType = actionType, toolType = "local")
+            }
+            // b-2 web→Codex escalation. codex is a per-attempt ESCALATION-LADDER decision
+            // recorded in the PLAN (not the agent card, whose tool is auto/local), so the
+            // codex grant is read from the version+agentId-gated plan: trust codex ONLY
+            // for an UNATTENDED, autonomous (checked above) run whose plan is a codex tool
+            // AND needsWeb (research). This emits --trusted-codex-escalation so the
+            // executor's pre-IO gate permits the broker-unmediated codex egress; without
+            // it, an unattended codex run fails closed before egress. Attended codex needs
+            // no grant (its draft routes through interactive approval), so the grant is
+            // unattended-only — this also prevents attended auto-approval of a codex draft.
+            if (unattended &&
+                readPlanSpecToolType(plan) == "codex" &&
+                readPlanSpecNeedsWeb(plan)
+            ) {
+                return TrustedPlanLaunch(actionType = actionType, toolType = "codex", codexEscalation = true)
+            }
+            // Other cloud/web/auto routes stay manual-gated until PlanSpec integrity is
             // signed or native can recompute the full TS route decision.
-            if (toolType != "local") return null
-            TrustedPlanLaunch(actionType = actionType, toolType = toolType)
+            null
         } catch (e: Exception) {
             Log.w(TAG, "Unable to read trusted PlanSpec launch state for $agentId", e)
             null

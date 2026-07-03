@@ -56,7 +56,7 @@ export interface ScoredRoute {
 // Category keyword sets. Exported so agent-tool-router's suggestTool (the
 // legacy/initial-suggestion path) reuses these as the single source of truth
 // instead of keeping a drifting local copy (G4 Phase 2b follow-up).
-export const CODE_KW = ['pr', 'pull request', 'issue', 'commit', 'repo', 'repository', 'code review', 'github', 'merge', 'コード', 'リポジトリ', 'バグ', 'デプロイ'];
+export const CODE_KW = ['pr', 'pull request', 'issue', 'commit', 'repo', 'repository', 'code review', 'github', 'merge', 'コード', 'リポジトリ', 'バグ', 'デプロイ', 'プルリク', 'プルリクエスト', 'レビュー', 'コミット', 'マージ', 'イシュー'];
 // Genuine research only — NOT bare "news/latest" (those are a weak freshness
 // signal via needsSearch, handled below). "summarize the news" must stay a
 // transform task → on-device, not get routed to the paid deep-research backend.

@@ -130,6 +130,12 @@ describe('suggestTool keyword-set integration (drift fix)', () => {
     expect(suggestTool('please review this pr').tool.type).toBe('cli');
   });
 
+  it('katakana code synonyms (プルリク etc.) now route to Codex CLI too (DEFERRED.md P3)', () => {
+    const suggestion = suggestTool('プルリクを直して');
+    expect(suggestion.tool).toEqual(codex);
+    expect(suggestion.keyword).toBe('プルリク');
+  });
+
   it('CJK keywords keep matching as a substring (no word-boundary requirement)', () => {
     // Unlike Latin keywords, CJK keywords are unbounded substring matches both
     // before and after the fix — this must not regress. 'バグ' matches even

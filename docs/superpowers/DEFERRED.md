@@ -135,7 +135,7 @@
 **状態**: G2（永続記憶）はコアを build 1591 で実機 PASS して main にマージ済み（PR #86）。memory-write（fact + result digest）/ recall 注入（生成スクリプトに焼かれることを実機確認）/ Memory UI / on-device 実行を立証。下記は first slice から意図的に外した。
 
 **後回し**:
-1. **スケジュール fire の自動 result 取り込み** — 現状 `captureRunMemory` は TS 経路（runAgentNow / Run now）のみ。native のスケジュール発火には TS post-run フックが無いため、定期実行は結果を自動記憶しない（recall 側はスクリプトに焼かれるので効く）。native 側 finish フックか、次回 materialize 時の結果ログ取り込みで対応。
+1. ✅ **スケジュール fire の自動 result 取り込み** — **解消（2026-07-03、レビュー承認済み）**。`loadAgentsFromDisk` の log 同期後に `captureRunMemoryFromSyncedLogs` が remember 有効エージェントの最新 success digest を capture（起動時 1 回・fire-and-forget）。note id は content-derived で冪等、既存 id はスキップ。defense in depth: 旧スクリプト版ログの success+fallback digest は `isLocalFallbackDigest` で除外（recall 汚染防止）、削除済みエージェントへの書き込みガード付き。
 2. **セマンティック / 埋め込み recall** — 現状は tag/keyword overlap + recency のオフライン score のみ。ローカル埋め込みでの類似検索は未実装。
 3. **per-fire recall 鮮度** — recall は materialize 時にスクリプトへ焼かれる。スケジュール agent はインストール/起動修復時点の記憶で固定され、毎発火で再読込しない。頻繁に記憶が変わる用途では stale になりうる。
 4. ✅ **name strip の漏れ** — **解消（commit e7a3175）**。`NAME_STRIP_RE` に JP/EN の memory マーカー（覚えておいて系 / remember that / don't forget / keep in mind / note that）を追加。表示名は fact を残しトリガー句を落とす（テスト付き）。

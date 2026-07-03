@@ -84,7 +84,7 @@
 **Follow-up（non-blocking）**:
 - ~~orchestration ステップ内の昇格未配線~~ → ✅ **解消（commit 8fb8926, N3）**。`runLadderAttempts` を抽出し各ステップをラダーに通すので、収集ステップが Gemini(grounded)→Codex に昇格する。
 - ✅ **N1 スケジュール .sh のクラウド解錠が前景のみ** → **解消**。(b) スケジュール .sh 内の Gemini→Codex 連鎖と install/repair 経路の consent 読み込みは **commit b1dfb13（v7.0.0, PR #91）の `bakeWebCodexLadder` + materializeAgent のディスク consent 読み**で実装済みだった（この記述が stale）。(a) 設定トグル後の再 materialize は **commit 9af5096** で解消: consent トグル（SettingsDropdown / ConfigTUI）が `.env` flush 成功後に `rematerializeAutonomousAgents` を呼び、全自律エージェント（**無効化中も含む** — 再有効化は re-materialize しないため、無効化中の consent 取り消しが焼き込み script に残る穴をレビューで検出・封止）の .sh を即時再 bake。アラームは不変。
-- ✅ **materializeAgent の .sh 上書きが非 atomic（P2, follow-up）** — **解消（commit 直後参照）**。`writeFileCommand` を unique tmp + `mv -f` の atomic rename に変更。rename は `cat >`(truncate) が保持していた exec ビットを落とすため、既存ファイルが実行可能なら mv 前に tmp へ `chmod +x` を引き継ぐ。新規作成/上書き/execビット保持/非実行ファイル/ tmp 残骸なしをシェルで実地検証済み。2026-07-03 のエージェントレビュー指摘 → 即日対応。
+- ✅ **materializeAgent の .sh 上書きが非 atomic（P2, follow-up）** — **解消（commit 43d282b）**。`writeFileCommand` を unique tmp + `mv -f` の atomic rename に変更。rename は `cat >`(truncate) が保持していた exec ビットを落とすため、既存ファイルが実行可能なら mv 前に tmp へ `chmod +x` を引き継ぐ。新規作成/上書き/execビット保持/非実行ファイル/ tmp 残骸なしをシェルで実地検証済み。2026-07-03 のエージェントレビュー指摘 → 即日対応。
 - ~~デフォルト Gemini モデルの更新~~ → ✅ **解消（commit 41ebb39）**。実機検証で `gemini-2.0-flash` 無料枠 = `limit:0`、`gemini-2.5-flash` = 無料枠あり + grounding 動作（groundingMetadata + 実在出典URL + webSearchQueries 取得）を確認。デフォルトを 2.5-flash に更新。これで web routing が無料枠ユーザーで end-to-end 成立。
 
 **戻す条件**: 上記 1〜3 を build 203428c 以降で実機 PASS → ✅ + 確認 build 番号を付ける。

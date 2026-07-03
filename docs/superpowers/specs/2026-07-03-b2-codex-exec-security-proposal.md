@@ -1,7 +1,7 @@
 # b-2 `codex.exec` — セキュリティ設計提案（要 user sign-off）
 
 **日付**: 2026-07-03
-**状態**: 🔴 **設計提案（実装未着手・ユーザーのセキュリティ判断待ち）**
+**状態**: 🟢 **ユーザー sign-off 済み（2026-07-03）→ 実装着手**。D1=既定 OFF・native-trust opt-in / D2=限定 egress 例外を受容（Codex→OpenAI のみ・他 host 不可・audit に unmediated 明示）。§6 のスコープで実装する。
 **ブランチ**: `claude/work-handoff-2qb1xd`（HEAD `6a4ea5e8`）
 **関連**: [2026-07-01-phase0-fs-exec-handoff.md](./2026-07-01-phase0-fs-exec-handoff.md) §B、DEFERRED.md「C-2 increment b-1」entry の (i)-(vi)
 

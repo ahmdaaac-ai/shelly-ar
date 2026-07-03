@@ -1079,6 +1079,158 @@ function runWorkspaceExec(args, nowIso) {
 }
 
 // ---------------------------------------------------------------------------
+// codex.exec (b-2) — the ONE broker op that spawns a real child and performs a
+// broker-UNMEDIATED egress. `codex exec` talks to api.openai.com itself; the
+// broker cannot see or gate that egress (structural — running codex at all
+// egresses). This is a user-signed-off limited exception (spec
+// 2026-07-03-b2-codex-exec-security-proposal.md §5 D2). Bounds enforced by the
+// caller (executor): research escalation only (needsWeb, non-secret) and only
+// when the native `--trusted-codex-escalation` arg is set for unattended runs.
+//
+// Unlike every other op this one execs a child, so it — and ONLY it — re-adds
+// the Knox exec-wrapper (LD_PRELOAD=libexec_wrapper.so) to the CHILD env,
+// mirroring codexAppServerSpawnSpec in shelly-agent-driver.js. The broker's own
+// node process keeps LD_PRELOAD deleted (re-adding it to bionic node SIGABRTs
+// its OpenSSL config load — verified on device, commits 374caacb / 694dee87).
+// This op is DORMANT until the executor wires it (b-2 inc3); nothing invokes it.
+// ---------------------------------------------------------------------------
+
+function classifyCodexUsageLimit(text) {
+  // Parity with codexExecCommand (lib/agent-executor.ts:2518): on a CLEAN (exit 0)
+  // run, a usage-limit refusal in the output is TRANSIENT (retry later). This is
+  // only consulted on the exit-0 branch — a non-zero exit is permanent regardless.
+  return /usage limit|rate.?limit|too many requests|quota (exceeded|reached)|you.?ve hit your|\b429\b/i.test(String(text || ''));
+}
+
+function runCodexExec(args, nowIso) {
+  const auditFile = args['audit-log'] || '';
+  const outFile = args.out || '';
+  const promptFile = args['prompt-file'] || '';
+  const agentId = args['agent-id'] || '';
+  const homeDir = args.home || process.env.HOME || '';
+  const libDir = args['lib-dir'] || process.env.SHELLY_LIB_DIR || '';
+  const timeoutSeconds = Number(args['timeout-seconds'] || '600');
+
+  // Audit records METADATA ONLY — never the prompt or codex output (either may
+  // carry URLs/secrets). `egress:unmediated-codex` is the honest label: this
+  // egress did NOT pass through the broker's allowlist/redaction.
+  const audit = (extra) => appendAudit(auditFile, Object.assign({
+    ts: nowIso,
+    kind: 'codex.exec',
+    egress: 'unmediated-codex',
+    agentId: agentId || null,
+    timeoutSeconds: Number.isFinite(timeoutSeconds) ? timeoutSeconds : 0,
+  }, extra || {}));
+
+  if (!outFile || !promptFile) {
+    process.stderr.write('usage: --op codex.exec --prompt-file <f> --out <f> [--audit-log] [--timeout-seconds] [--lib-dir] [--agent-id] [--home] [--codex-bin]\n');
+    process.exit(EXIT.USAGE);
+  }
+
+  let prompt;
+  try {
+    prompt = fs.readFileSync(promptFile, 'utf8');
+  } catch (_) {
+    audit({ decision: 'error', reason: 'cannot read prompt file' });
+    process.stderr.write('codex.exec: cannot read prompt file\n');
+    process.exit(EXIT.USAGE);
+  }
+
+  // Codex launcher: an explicit --codex-bin (used by host tests / native), else
+  // the PATH `codex` wrapper ($HOME/bin/codex — the native Knox-exec shim that
+  // the .sh `command -v codex` resolves). An absent codex surfaces as a spawn
+  // ENOENT below and is classified TRANSIENT (parity with the .sh ladder, which
+  // keeps the web verdict when codex is absent rather than hard-failing).
+  const codexBin = args['codex-bin'] || 'codex';
+
+  // Child env: re-add the exec wrapper for THIS child ONLY. The broker node stays
+  // clean (LD_PRELOAD already deleted by the executor's childEnv). PATH is
+  // prefixed with $HOME/bin so the native codex shim resolves.
+  const childEnv = Object.assign({}, process.env, { HOME: homeDir });
+  if (libDir) {
+    childEnv.LD_PRELOAD = path.join(libDir, 'libexec_wrapper.so');
+    childEnv.LD_LIBRARY_PATH = libDir;
+    childEnv.PATH = path.join(homeDir, 'bin') + ':' + libDir + ':' + (childEnv.PATH || '/system/bin:/bin:/usr/bin');
+  }
+
+  let outFd;
+  try {
+    outFd = fs.openSync(outFile, 'w');
+  } catch (_) {
+    audit({ decision: 'error', reason: 'cannot open out file' });
+    process.stderr.write('codex.exec: cannot open out file\n');
+    process.exit(EXIT.INTERNAL);
+  }
+
+  // The lone child_process use in the broker (kept local to visually preserve the
+  // "broker is exec-free" contract for every OTHER op).
+  const cp = require('child_process');
+  let res;
+  try {
+    // Prompt is passed as an argv string (not via a shell), so no shell injection
+    // is possible. stdout+stderr are combined into the result file, mirroring the
+    // .sh `codex exec ... > "$RESULT_FILE" 2>&1` (codexExecCommand:2512).
+    res = cp.spawnSync(codexBin, ['exec', prompt], {
+      env: childEnv,
+      timeout: Number.isFinite(timeoutSeconds) && timeoutSeconds > 0 ? timeoutSeconds * 1000 : undefined,
+      maxBuffer: 48 * 1024 * 1024,
+    });
+  } catch (e) {
+    try { fs.closeSync(outFd); } catch (_) {}
+    audit({ decision: 'error', ok: false, reason: (e && e.message) || 'spawn failed', class: 'transient' });
+    process.exit(EXIT.HTTP_TRANSIENT);
+  }
+
+  const stdout = Buffer.isBuffer(res.stdout) ? res.stdout : Buffer.from(String(res.stdout || ''));
+  const stderr = Buffer.isBuffer(res.stderr) ? res.stderr : Buffer.from(String(res.stderr || ''));
+  const combined = Buffer.concat([stdout, stderr]);
+  try { fs.writeSync(outFd, combined); } catch (_) {}
+  try { fs.closeSync(outFd); } catch (_) {}
+  const combinedText = combined.toString('utf8');
+
+  // Classification — FAITHFUL mirror of codexExecCommand (:2512-2520) +
+  // mark_http_failure (:1115-1120), mapped onto the broker's 0/22/23 contract.
+  // The .sh: `timeout codex ... ; CODEX_EXIT=$?` then
+  //   if   CODEX_EXIT != 0            -> mark_http_failure "$CODEX_EXIT"  (permanent;
+  //                                      only a literal 23 arg is transient, and the
+  //                                      code never passes 23 here) — NO output grep.
+  //   elif output matches usage-limit -> mark_http_failure 23             (transient)
+  // i.e. the usage-limit rescue is reached ONLY on a clean (exit 0) run; a non-zero
+  // exit is ALWAYS permanent, and a GNU-`timeout` kill is exit 124 -> permanent too.
+  // Strangler safety > cleverness: keep this behaviour-identical so the cutover is
+  // invisible. Deterministic spawn failures (binary absent, arg/buffer overflow)
+  // can never succeed on retry, so they are permanent; only a genuinely transient
+  // spawn IO error stays transient.
+  if (res.error) {
+    const code = res.error.code || 'error';
+    // ETIMEDOUT mirrors the .sh `timeout` 124 (permanent). ENOENT/EACCES = codex
+    // absent/not-executable; E2BIG = prompt over ARG_MAX; ENOBUFS = >maxBuffer
+    // output — all deterministic, so permanent (retrying reproduces them).
+    const deterministic = code === 'ETIMEDOUT' || code === 'ENOENT' || code === 'EACCES' || code === 'E2BIG' || code === 'ENOBUFS';
+    audit(Object.assign(
+      { decision: code === 'ETIMEDOUT' ? 'timeout' : 'spawn-error', ok: false, reason: code, class: deterministic ? 'permanent' : 'transient' },
+      code === 'ENOBUFS' ? { truncated: true } : null,
+    ));
+    process.exit(deterministic ? EXIT.HTTP_PERMANENT : EXIT.HTTP_TRANSIENT);
+  }
+  if (res.status !== 0) {
+    // .sh mark_http_failure "$CODEX_EXIT": non-zero is permanent regardless of the
+    // output text (the usage-limit grep is an `elif`, unreachable on a non-zero exit).
+    audit(Object.assign(
+      { decision: 'spawned', ok: false, exitCode: res.status, class: 'permanent' },
+      res.status === null && res.signal ? { signal: res.signal } : null,
+    ));
+    process.exit(EXIT.HTTP_PERMANENT);
+  }
+  if (classifyCodexUsageLimit(combinedText)) {
+    audit({ decision: 'spawned', ok: false, exitCode: 0, class: 'transient-usage-limit' });
+    process.exit(EXIT.HTTP_TRANSIENT);
+  }
+  audit({ decision: 'spawned', ok: true, exitCode: 0, class: 'ok' });
+  process.exit(EXIT.OK);
+}
+
+// ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
 
@@ -1111,6 +1263,9 @@ function main() {
   }
   if (op === 'workspace.exec') {
     return runWorkspaceExec(args, nowIso);
+  }
+  if (op === 'codex.exec') {
+    return runCodexExec(args, nowIso);
   }
   if (op !== 'http.request') {
     process.stderr.write('unknown capability op: ' + op + '\n');

@@ -160,7 +160,7 @@
 4. **SNS vertical draft-only** — publish 能力に到達不可能なことを確認
 5. **secret-guard の end-to-end**（ローカル LLM = Qwen をロードした状態で実要約が走るか。今回は llama-server 未起動で local-context digest にフォールバック。secret はローカルに留まったので security は正しいが、実行系として未確認）
 
-**Follow-up（non-blocking）**: secret 種別ラベルの精度。`sk-ant-`（Anthropic）キーが `openai-like-key` と分類される。検出・強制ローカルは正しいが、汎用 `sk-` パターンより前に `anthropic-key` パターンを置く改善余地。
+**Follow-up（non-blocking）**: ✅ secret 種別ラベルの精度 — **解消（commit cbd6f9b）**。`anthropic-key` kind を新設し、汎用 bucket から `sk-ant` を除外（bare `sk` 分岐限定の lookahead）。初版が検出被覆を 2 クラス縮めていた（切断キー断片 / gsk-ant-* 等）のをレビューが実測検出 → `{12,}` + 分岐限定除外で「旧被覆 ⊆ 新被覆」を回復、regression テストで固定。
 
 **Why not now**: usage limit で codex 依存の経路が 6/24 までテスト不可。secret-guard / reason-log / audit のコア（最大の新規攻撃面）は実機立証済みなので G2（記憶層）に進む価値が勝る。ただし上記 1〜4 は security 保証そのものなので、**実リリースに載せる前に必ず実機 green を取る**こと。
 

@@ -232,7 +232,7 @@
 **#2 の残り：workspaceRoot → driver --cwd（P2）**
 - autonomyLevel は `--policy-json` で配線済。`agent.workspaceRoot` → `DRIVER_CWD` の配線は未（現状 `PROJECT_DIR`＝content-studio 既定）。workspace 分離を使う場合に必要。
 
-✅ **#2 境界の本丸：out-of-workspace write の無人 hard-deny（P1）** — **解消（2026-07-03 のコミット参照、セキュリティレビュー承認済み）**。
+✅ **#2 境界の本丸：out-of-workspace write の無人 hard-deny（P1）** — **解消（commit e69005e、セキュリティレビュー承認済み）**。
 - 実装: `AutonomyPolicy.unattended`（strict `=== true`、malformed は attended 側 = 従来の escalation 待ちに倒す）を新設。`generateRunScript` が `--policy-json` に焼き込み — **保存版スクリプト（alarm 発火 / native one-tap が読む）は全て `unattended:true`**、前景 TS ladder の per-attempt materialize のみ `attended:true`。driver は escalate 分岐で **grant 消費の後・escalation 待ちの前**に unattended なら即 decline（audit `escalation_denied_unattended`、request ファイルは書かない=stale 承認ハザード回避）。
 - これにより「承認者が来ない」+「タイムアウトで declined」という**2条件の合流依存が 1 個の明示的不変条件**に畳まれた。Tier-1 keystore grant は decline より先に消費されるため「前景 run で escalate→in-app 承認→署名 grant→次のスケジュール発火が grant で通る」ループは保全（レビューで AgentEscalationBridge.kt の grant 生成経路まで実証確認）。
 - **休眠機能メモ（レビュー備考）**: `--escalation-timeout-action queue` + queued request→grant 変換の経路は、無人発火では request 自体を file しなくなったため到達不能化（現状プロダクトは queue 未使用なので regression ではない）。将来「無人発火の gray を後から人間が grant 化する」UX を作る場合は、queue 経路は reply でなく request→grant 変換なので「即 decline + request だけ file」の形で stale-accept ハザードなしに共存可能。

@@ -45,6 +45,7 @@ import { resolveAutonomousFinalTool } from '@/lib/agent-tool-router';
 import { detectRouteSignals } from '@/lib/agent-router-scoring';
 import { parseAgentNL } from '@/lib/agent-nl-parser';
 import { matchSkillRecipes, readSkillRecipes } from '@/lib/agent-skills';
+import { useSkillSaveOffer } from '@/hooks/use-skill-save-offer';
 import type { ConfirmedAgentDraft } from '@/components/panes/AgentConfirmCard';
 import { tryAutoStageFromTerminal, getStagedEdit } from '@/lib/ai-edit';
 import { useTerminalStore } from '@/store/terminal-store';
@@ -225,6 +226,12 @@ export function useAIPaneDispatch(paneId: string) {
     [rawUpdateMessage],
   );
   useEffect(() => () => throttledUpdate.cleanup(), [throttledUpdate]);
+
+  // G3 Phase 2a follow-up: the one-shot @agent flow discards its ephemeral
+  // agent right after the run, so this is the same gated save prompt the
+  // Sidebar "Run now" flow offers, just fed from local run-result variables
+  // instead of a store lookup (see confirmAgentDraft below).
+  const { offerSkillSave } = useSkillSaveOffer({ runCommand: runAgentShellCommand });
 
   const dispatch = useCallback(
     async (userText: string) => {
@@ -1066,6 +1073,16 @@ export function useAIPaneDispatch(paneId: string) {
             store.updateMessage(paneId, messageId, {
               content: finalContent,
             });
+            // Pull every value from local run-result variables, not the store —
+            // `created` is about to be deleted (ephemeral one-shot agent).
+            offerSkillSave({
+              name: created.name,
+              prompt: created.prompt,
+              routeDecision: log?.routeDecision,
+              timestamp: log?.timestamp,
+              status: log?.status,
+              alreadySkillId: created.skillId,
+            });
           } finally {
             // Always discard the ephemeral one-shot agent — including when the run
             // THREW (runFinished=false). Gating cleanup on success leaked a
@@ -1093,7 +1110,7 @@ export function useAIPaneDispatch(paneId: string) {
         });
       }
     },
-    [paneId],
+    [paneId, offerSkillSave],
   );
 
   const cancelAgentDraft = useCallback(

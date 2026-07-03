@@ -58,6 +58,8 @@ describe('shelly-plan-executor.js parity', () => {
     expect(agentRuntime).toContain('if (toolType !in PLAN_EXECUTOR_TOOLS) return false');
     expect(agentRuntime).toContain('if (actionType !in PLAN_EXECUTOR_ACTIONS) return false');
     expect(agentRuntime).toContain('if (unattended && toolType == "codex" && readPlanSpecNeedsWeb(plan)) return false');
+    // Content-studio agents (useGlobalOutput=false) stay on .sh until studio-context is ported.
+    expect(agentRuntime).toContain('if (!readPlanSpecUseGlobalOutput(plan)) return false');
     // The .sh must still be generated so the flip is reversible (flag off → .sh).
     const agentManager = fs.readFileSync(path.join(root, 'lib', 'agent-manager.ts'), 'utf8');
     expect(agentManager).toContain('writeFileCommand(scriptPath, generateRunScript(');

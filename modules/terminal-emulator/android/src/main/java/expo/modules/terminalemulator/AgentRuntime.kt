@@ -440,6 +440,12 @@ object AgentRuntime {
         val actionType = readPlanSpecActionType(plan)
         if (toolType !in PLAN_EXECUTOR_TOOLS) return false
         if (actionType !in PLAN_EXECUTOR_ACTIONS) return false
+        // Carve-out: content-studio agents (output.useGlobalOutput == false) stay on the
+        // .sh until the studio-context (SOURCE_CONTEXT: AI_CONTEXT + recent-drafts +
+        // source-registry dedup) injection is ported to the executor. Without it the flip
+        // would route them to the executor with no dedup/context (degraded, not broken) —
+        // keep them on the .sh so the "*" flip never silently degrades the content pipeline.
+        if (!readPlanSpecUseGlobalOutput(plan)) return false
         // Carve-out: an UNATTENDED codex+needsWeb research run stays on the .sh until the
         // native codex-grant emission is device-confirmed. Until then the executor would
         // fail-closed before egress (safe but non-functional); the .sh keeps web→Codex
@@ -453,6 +459,16 @@ object AgentRuntime {
             JSONObject(plan.readText()).optJSONObject("action")?.optString("type").orEmpty()
         } catch (_: Exception) {
             ""
+        }
+    }
+
+    // Default true (global output = not a content-studio agent = eligible). Only an
+    // explicit useGlobalOutput=false (content-studio) carves the agent out of the flip.
+    private fun readPlanSpecUseGlobalOutput(plan: File): Boolean {
+        return try {
+            JSONObject(plan.readText()).optJSONObject("output")?.optBoolean("useGlobalOutput", true) ?: true
+        } catch (_: Exception) {
+            true
         }
     }
 

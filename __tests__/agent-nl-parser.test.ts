@@ -465,4 +465,15 @@ describe('parseAgentNL — memory (Phase 1)', () => {
     const d = parseAgentNL("don't forget to water the plants");
     expect(d.memory?.remember).toBe(true);
   });
+
+  it('strips memory markers from the derived display name (G2 P3)', () => {
+    // JP: the trigger phrase is not the topic.
+    const jp = parseAgentNL('私は簡潔な要約が好みだと覚えておいて');
+    expect(jp.name).not.toContain('覚えて');
+    expect(jp.name).toContain('簡潔な要約');
+    // EN: "remember that" is the trigger, the fact is the name.
+    const en = parseAgentNL('remember that I prefer concise summaries');
+    expect(en.name.toLowerCase()).not.toContain('remember');
+    expect(en.name.toLowerCase()).toContain('concise');
+  });
 });

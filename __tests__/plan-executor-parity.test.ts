@@ -81,11 +81,15 @@ describe('shelly-plan-executor.js parity', () => {
     expect(agentRuntime).toContain('return runPlanAgent(');
   });
 
-  it('does not pass LD_PRELOAD to the leaf node (bionic OpenSSL crash guard)', () => {
+  it('does not pass LD_PRELOAD to the leaf node (bionic node fd-interposer crash guard)', () => {
     const executorSrc = fs.readFileSync(scriptCopy, 'utf8');
-    // The exec wrapper preload is only for shell/codex exec, not the pure-node
-    // broker/executor: it corrupts node's OpenSSL config read on device.
-    expect(agentRuntime).not.toContain('LD_PRELOAD');
+    // The exec-wrapper preload is only for shell/codex exec, not the pure-node
+    // broker/executor: inherited into bionic node it corrupts fd ops and SIGABRTs
+    // it (uv_fs_close assertion loading the .js entry module; OpenSSL config-read
+    // variant) — confirmed on device (rc 134 with it, 0 without). The executor's
+    // own launch must therefore `unset LD_PRELOAD` before the linker64 node exec,
+    // and the broker sub-spawn drops it in childEnv. Both are required.
+    expect(agentRuntime).toContain('unset LD_PRELOAD');
     expect(executorSrc).toContain('delete env.LD_PRELOAD');
   });
 

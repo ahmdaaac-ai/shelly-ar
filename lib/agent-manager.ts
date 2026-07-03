@@ -288,7 +288,7 @@ async function materializeAgent(
   // passes false so we don't re-issue an (idempotent but redundant) fact write
   // for each one. Recall is always re-applied so the baked prompt stays fresh.
   persistFacts = true,
-  runOpts: { suppressAction?: boolean; suppressErrorNotification?: boolean; autonomousCloudConsent?: boolean; autonomousCloudStop?: boolean; suppressWebCodexBake?: boolean; attended?: boolean } = {}
+  runOpts: { suppressAction?: boolean; suppressErrorNotification?: boolean; autonomousCloudConsent?: boolean; autonomousCloudStop?: boolean; suppressWebCodexBake?: boolean; attended?: boolean; charLimit?: number } = {}
 ): Promise<void> {
   // Phase 1 memory: persist the "remember that …" fact (idempotent) BEFORE recall
   // so it is immediately recallable, then bake recalled notes + a reused skill
@@ -541,7 +541,7 @@ async function runLadderAttempts(
   runCommand: (cmd: string) => Promise<string>,
   options: { waitTimeoutMs?: number; pollMs?: number },
   runStartedAtMs: number,
-  materializeOpts: { suppressAction?: boolean } = {},
+  materializeOpts: { suppressAction?: boolean; charLimit?: number } = {},
 ): Promise<{ ladder: EscalationLadder; finalLog: AgentRunLog | undefined }> {
   const env = await ladderEnvFromDisk(runCommand);
   const ladder = resolveEscalationLadder(runAgent, env);
@@ -567,6 +567,9 @@ async function runLadderAttempts(
     await materializeAgent(attemptAgent, runCommand, false, true, {
       suppressErrorNotification: !isLast,
       suppressAction: materializeOpts.suppressAction,
+      // G6: hard char-limit clamp, wired only for the orchestration's final step
+      // (see runAgentOrchestrated) — a single-run agent never sets this.
+      charLimit: materializeOpts.charLimit,
       // N1: lets generateRunScript keep a keyed web tool (Gemini/Perplexity) for
       // an autonomous run instead of refusing it — the ladder only put one here
       // when consent + needsWeb held, and secret-guard still re-forces local.
@@ -657,7 +660,12 @@ async function runAgentOrchestrated(
         runCommand,
         { waitTimeoutMs: options.waitTimeoutMs, pollMs: options.pollMs },
         stepStart - 5_000,
-        { suppressAction: !isFinalStep },
+        {
+          suppressAction: !isFinalStep,
+          // G6: the hard char-limit clamp applies only to the FINAL step's saved
+          // result — non-final steps feed downstream steps and must stay intact.
+          charLimit: isFinalStep ? agent.orchestration?.charLimit : undefined,
+        },
       ));
     } catch (error) {
       records.push({

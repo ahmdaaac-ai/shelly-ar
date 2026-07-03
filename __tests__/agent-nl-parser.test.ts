@@ -382,6 +382,9 @@ describe('parseAgentNL — G6 pipeline preset', () => {
     expect(d.schedule).toBe('0 8 * * 1,5');
     expect(d.scheduleConfident).toBe(true);
     expect(d.schedule!).toMatch(WHITELIST_CRON);
+    // G6: the preset's char budget (X_CHAR_LIMIT default) must survive the parse
+    // so it can reach the confirm card / createAgent for the hard save-path clamp.
+    expect(d.charLimit).toBe(280);
   });
 
   it('carries a custom topic stated before the keyword', () => {
@@ -409,6 +412,7 @@ describe('parseAgentNL — G6 pipeline preset', () => {
   it('a normal collection utterance (no パイプライン) stays single-step', () => {
     const d = parseAgentNL('STEAMの最新ニュースを集めて');
     expect(d.orchestrationSteps).toBeUndefined();
+    expect(d.charLimit).toBeUndefined();
   });
 
   it('does NOT hijack the DevOps / design senses of "pipeline" into the collection preset', () => {

@@ -57,6 +57,10 @@ export interface ParsedAgentDraft {
   /** Phase 4: ordered step instructions when the utterance is multi-step
    *  ("まず…次に…最後に" / numbered). Absent/<2 = single-run. */
   orchestrationSteps?: string[];
+  /** G6: target character budget for the pipeline's final step, carried through
+   *  from a matched preset (buildSteamPipeline) so the confirm card / createAgent
+   *  can wire it into the hard char-limit clamp. Absent = no clamp. */
+  charLimit?: number;
   /** The original utterance, preserved for the card / fallback editing. */
   rawText: string;
 }
@@ -477,6 +481,7 @@ export function parseAgentNL(utterance: string): ParsedAgentDraft {
       name: deriveName(preset.name),
       prompt: preset.prompt,
       orchestrationSteps: preset.orchestration.steps,
+      charLimit: preset.orchestration.charLimit,
       schedule,
       scheduleConfident: presetSched.confident || usePresetDefault,
       scheduleLabel: presetSched.confident

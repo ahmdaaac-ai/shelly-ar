@@ -629,8 +629,10 @@ export interface AgentOrchestrationConfig {
   /** Total wall-clock budget in ms (clamped to a hard ceiling). */
   totalTimeoutMs?: number;
   /** G6: target character budget for the FINAL step (e.g. an X/Twitter digest).
-   *  v1 is a SOFT budget — baked into the final step's instruction. The hard
-   *  save-path guarantee (enforceCharLimit) + full plumbing through the create
-   *  flow are not wired yet; see DEFERRED.md. */
+   *  Baked into the final step's instruction (soft) AND enforced immediately
+   *  before that step's result is saved (hard clamp — see
+   *  buildCharLimitClampScript in lib/agent-executor.ts, wired from
+   *  runAgentOrchestrated in lib/agent-manager.ts). Non-final steps are never
+   *  clamped, since their output feeds the next step. */
   charLimit?: number;
 }

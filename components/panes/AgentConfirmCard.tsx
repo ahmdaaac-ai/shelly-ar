@@ -44,6 +44,9 @@ export interface ConfirmedAgentDraft {
   skillId?: string;
   /** Phase 4: ordered step instructions for a multi-step (orchestrated) agent. */
   orchestrationSteps?: string[];
+  /** G6: hard character budget for the orchestration's final step, carried
+   *  through to createAgent so the save-path clamp is wired (see agent-manager). */
+  charLimit?: number;
 }
 
 // 'once' = run immediately on Confirm (no schedule). The others register a schedule.
@@ -204,6 +207,9 @@ export default function AgentConfirmCard({ draft, onConfirm, onCancel }: Props) 
       skillId: useSkill ? draft.matchedSkill?.id : undefined,
       // Phase 4: carry detected multi-step instructions through to createAgent.
       orchestrationSteps: draft.orchestrationSteps,
+      // G6: carry the pipeline's char budget through so the final step's save
+      // gets the hard clamp, not just the soft in-prompt instruction.
+      charLimit: draft.charLimit,
     });
   };
 
@@ -440,6 +446,11 @@ export default function AgentConfirmCard({ draft, onConfirm, onCancel }: Props) 
               {`${i + 1}. ${s}`}
             </Text>
           ))}
+          {!!draft.charLimit && (
+            <Text style={[styles.warn, { color: colors.muted }]}>
+              {t('agentcard.char_limit', { limit: draft.charLimit })}
+            </Text>
+          )}
         </View>
       )}
 

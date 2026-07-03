@@ -214,6 +214,7 @@ const ja: Record<string, string> = {
   'agentcard.use_skill': 'スキルを使用: {{name}}（{{count}}回）',
   'agentcard.use_skill_hint': '似たタスクで成功したレシピを再利用します。',
   'agentcard.orchestration': 'マルチステップ（{{count}}ステップ・各ゲート通過）:',
+  'agentcard.char_limit': '最終ステップの保存前に{{limit}}文字以内へハードクランプされます。',
   'agentcard.autonomous_route': '自律 Codex',
   'agentcard.autonomous_route_web': '自律 {{engine}}',
   'agentcard.autonomous_route_local': '自律 端末内',

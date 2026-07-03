@@ -201,21 +201,38 @@
 
 **Why not now**: 報告された症状（対話ターミナルの HTTPS git）は解決済。ユーザーの無人クラウド保存は DriveSync が担うため git push 自体が必須でない（出力先=Obsidian フォルダ書き込みで充足）。agent からの HTTPS git は将来 Codex-on-Shelly の自動 push 等で必要になった時点で対応。
 
-### G6 パイプライン — charLimit のハード結線（v1 はソフトのみ）
+### G6 パイプライン — charLimit のハード結線（実装済・2026-07-03）
 
 **優先度**: P2
-**状態**: v1 出荷済（`buildSteamPipeline` 4段＋`enforceCharLimit`/`clampCharLimit` 実装・テスト済）。文字数制限は**最終段の指示文（「N文字以内・超過厳禁」）にベイクしたソフト保証のみ**。
+**状態**: ✅ 実装済。charLimit は `detectPipelinePreset`（`lib/agent-nl-parser.ts`）→ `ConfirmedAgentDraft`（`AgentConfirmCard.tsx`）→ `createAgent` の `orchestration`（`use-ai-pane-dispatch.ts`）まで配線され、`runAgentOrchestrated`（`lib/agent-manager.ts`）が**最終ステップの `runLadderAttempts` にのみ** `charLimit` を渡す。`materializeAgent` → `generateRunScript`（`lib/agent-executor.ts`）が `opts.charLimit` を受け取り、`buildCharLimitClampScript()` が生成する bash スニペットを `${toolCommand}` 実行直後・success 判定の前に挿入、`$RESULT_FILE` を node 経由でハードクランプする。埋め込み JS は `enforceCharLimit`/`clampCharLimit`（`lib/agent-pipeline-presets.ts`）と同一アルゴリズムを維持する必要があり、`__tests__/agent-char-limit-clamp-parity.test.ts` がドリフトを検出する。
 
-**ギャップ（agent-reviewed）**:
-- `AgentOrchestrationConfig.charLimit` 型・`clampCharLimit`・`enforceCharLimit` は実装済だが**実経路では未配線**：`detectPipelinePreset` は `orchestration.charLimit` を落とし（`steps` のみ→`orchestrationSteps`）、`ConfirmedAgentDraft`/`createAgent` に charLimit フィールドが無い。よって型・ヘルパーは現状 dead code（ソフト指示だけが効く）。
-
-**戻す条件**:
-1. charLimit を draft→confirm card→createAgent まで通す（`ConfirmedAgentDraft.charLimit`、`createAgent` の orchestration 構築に反映）。
-2. 最終段の保存前に `enforceCharLimit` を適用してハード保証（最終段 materialize に charLimit を渡し、`save_draft_result` 直前で result file を上限内に丸める）。
-
-**Why not now**: 確認カードが登録をゲートし、ソフト指示でモデルは上限を守るので v1 は成立。ハード保証は X 投稿の厳密 280 字運用を始める時に必要。
+**既知の限定**: この配線は前景 `runAgentOrchestrated` 経路（Sidebar "Run now" / `@agent`）でのみ効く。下の「🔴 G6 オーケストレーションは無人スケジュール発火で動かない（P1）」が未解決のため、無人（AlarmManager）発火はそもそもオーケストレーション自体を回さず、charLimit 云々の前段階で影響を受けない。P1 解決時はこのクランプ配線も無人経路に引き継がれる設計になっていることを確認すること。
 
 **補足（既存特性・G6 で顕在化）**: orchestration の各ステップは `buildStepPrompt(base, step, priorResults)` の**全文**で `detectRouteSignals` される。base prompt は中立化済（`{topic}の定例レポート`）だが、**前段の収集結果（最新ニュース本文）が priorResults に載ると、要約ステップでも needsWeb が立ち web ルートになり得る**。dead-end ではない（cloud で要約は可能、consent ON）が「要約は端末内」の意図が崩れ cloud quota を食う。根治はステップを instruction でルートする `routeHint`（resolveEscalationLadder に渡す）だが orchestration 共通の変更で面積が大きいため後回し。P2。
+
+### 🔴 G6 オーケストレーションは無人スケジュール発火で動かない（P1、新規発見・2026-07-03）
+
+**優先度**: **P1**（North Star の「完全無人」要件そのものを崩す。ただし現状「実害ゼロ」ではなく「劣化した単発実行が起きる」— サイレント劣化なので気付きにくい点が P1 の理由）
+**状態**: 未着手。charLimit ハード結線（上の G6 節）の実装調査中（2026-07-03）に発見。実装は見送り、調査結果のみ記録。
+
+**症状**: `buildSteamPipeline` 等でマルチステップ（`orchestration.steps.length >= 2`）に設定した自律エージェントを **スケジュール（AlarmManager）発火で実行すると、4段チェーンが1段（base prompt のみ）に静かに劣化する**。前景実行（Sidebar "Run now" / `@agent`）では正しく4段回るが、無人発火では回らない。North Star の受け入れ基準（「毎週月/金、無人でチェーン全体が回る」）は現状**成立していない**。
+
+**根本原因（コード調査で確定・実機未検証）**:
+1. `lib/agent-executor.ts` の `generateRunScript(agent, opts)` は `agent.orchestration` を **一切参照しない**（grep で 0 件）。生成される `.sh` は常に `agent.prompt` 単体を1回実行するだけの単発スクリプト。
+2. マルチステップ実行ロジックは `lib/agent-manager.ts` の `runAgentOrchestrated()` にのみ存在し、これは `runAgentNow()` → `isOrchestrated(agent.orchestration)` 判定を経由した**前景 TS 呼び出しでしか到達しない**（`isOrchestrated` の呼び出し箇所は全コード中 1 箇所のみ、`lib/agent-manager.ts:440` 付近）。
+3. スケジュール発火の経路は完全に native 側で完結する: `AlarmManager` → `AgentAlarmReceiver.onReceive`（`AgentAlarmReceiver.kt`）→ `PendingIntent.getForegroundService(ACTION_RUN_AGENT)` → `TerminalSessionService.runAgentInBackground()` → `AgentRuntime.runAgent(context, agentId)`（`AgentRuntime.kt`、Kotlin）→ ディスク上の `~/.shelly/agents/run-agent-<id>.sh` を直接 exec。**この経路のどこにも JS/RN も `runAgentOrchestrated` も登場しない**（`grep -rn "orchestration" modules/terminal-emulator/android/src/main/java/` は 0 件）。
+4. 前景実行（`runAgentOrchestrated`）自体は正しく動く: 各ステップを `stepAgent = {...agent, prompt: buildStepPrompt(...), orchestration: undefined}` として `materializeAgent` → **同じ `run-agent-<id>.sh` を都度上書き** → `TerminalEmulator.runAgent(agentId)`（RN ブリッジ経由で結局 同じ Kotlin `AgentRuntime.runAgent` を呼ぶ）で実行、を steps 分繰り返し、最後に `materializeAgent(agent, runCommand, false)` で「素の agent.prompt 単発スクリプト」に**復元**する。つまり **チェーン完走後にディスクへ残る `.sh` は必ず単発版** — これが次のスケジュール発火に使われる。
+
+**実害の形**: 無人発火は「4段チェーンの結果」ではなく「中立化された base prompt（例: "STEAM×AI の定例レポート"）を単発実行した結果」になる。base prompt は意図的に収集動詞・鮮度語を含まない中立文なので `needsWeb` も立たず、web でない backend（local/Codex）に単発ルーティングされ、収集も一次情報抽出も re-summarize も一切行われない — おそらく空疎な応答か拒否応答になる（未実機検証）。charLimit ハード結線をどれだけ配線しても、無人発火経路ではその最終ステップ自体が実行されないので**意味をなさない**（このため上の G6 charLimit 節は「前景 Run now/@agent 経路でのみ有効」という限定付きで実装する）。
+
+**修正案（規模が大きいため設計要検討、今回は着手せず）**:
+- **案A（native 側でチェーンを再実装）**: `AgentRuntime.runAgent` 側で `orchestration.steps` を認識し、ステップごとに再実行するループを Kotlin か生成 bash に持たせる。問題: 各ステップのツール選択（`resolveAgentRoute`/Layer-2 scorer/`resolveEscalationLadder`/secret-guard）は前段の実行結果（`priorResults`）に依存する**実行時判定**であり、materialize 時点（インストール時）には決定できない。TS の判定ロジック（`agent-router-scoring.ts`/`agent-tool-router.ts`/`agent-escalation-ladder.ts`/`secret-guard.ts`）を bash か新規 bundle node スクリプトに移植する必要があり、特に secret-guard は境界保証そのものなので移植ミスが即セキュリティ問題になる。
+- **案B（bundle オーケストレータースクリプト）**: `shelly-agent-driver.js`/`shelly-gate-decide.js` と同じパターンで、`scripts/gate-decide-entry.ts` 相当の新エントリを esbuild で `shelly-agent-orchestrator.js` としてバンドルし、TS の純粋ルーティングモジュールをそのまま node ランタイムで再利用する。この案なら secret-guard 等のロジックはコピーでなく import に近い形で使い回せる（`lib/*.ts` の該当モジュールが `@/` エイリアスに依存しない純粋関数であれば esbuild でそのまま束ねられる可能性が高い — 要検証）。TS 側の each-step 実行（web fetch/local LLM 呼び出し/Codex exec）を担う `generateToolCommand` 相当のロジックも node から呼べる形に括り出す必要がある（現状は文字列としての bash 断片を返す関数なので、そのまま流用しづらい可能性がある）。
+- **案C（JS ブリッジをスケジュール発火にも通す）**: FGS 起動時に RN JS を目覚めさせて `runAgentOrchestrated` を呼ぶ。だが `docs/superpowers/specs/*` の随所（B の native 通知ディスパッチ実装コメント等）で「RN JS はバックグラウンド/サーマルキルで死んでいる前提を置くな」という設計原則が明記されており、この案はその原則に反する（元々 native 直実行にした理由そのものを壊す）。非推奨。
+
+**次の一手**: 案Bの実現可能性調査（`lib/agent-router-scoring.ts`/`agent-tool-router.ts`/`agent-escalation-ladder.ts`/`secret-guard.ts`/`agent-credential-policy.ts` が `@/store/types` 以外の app 依存を持たず esbuild で単独バンドル可能か）を最初のタスクにする。実装は必ず**実機検証込み**（AlarmManager 発火 → 4段チェーンが実際に回るかを adb logcat で確認）。secret-guard 相当のロジックが絡むため、着手時は必ずセキュリティレビューを通すこと。
+
+**Why not now**: 発見直後で設計未検討、対応は shell/native 双方にまたがる中〜大規模な変更になり実機検証が必須（本セッションは実機不要の範囲で進行中）。charLimit ハード結線（前景経路限定）は影響範囲が独立しているため先に着地させる。
 
 ### 自律エージェント制御面レビュー（2-model）— 残課題
 

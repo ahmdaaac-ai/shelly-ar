@@ -440,6 +440,44 @@ describe('generateRunScript — orchestration suppressAction (Phase 4)', () => {
   });
 });
 
+describe('generateRunScript — G6 char-limit hard clamp wiring', () => {
+  it('opts.charLimit emits the clamp block with an identifiable marker', () => {
+    const s = generateRunScript(agent({ type: 'local' }), { charLimit: 280 });
+    expect(s).toContain('CHAR_LIMIT=280');
+    expect(s).toContain('node_usable');
+    expect(s).toContain('$RESULT_FILE.charclamp');
+  });
+
+  it('no opts.charLimit → byte-identical to the pre-existing output (no clamp block, no marker)', () => {
+    const withoutOpt = generateRunScript(agent({ type: 'local' }));
+    const withEmptyOpts = generateRunScript(agent({ type: 'local' }), {});
+    expect(withoutOpt).toBe(withEmptyOpts);
+    expect(withoutOpt).not.toContain('CHAR_LIMIT=');
+    expect(withoutOpt).not.toContain('$RESULT_FILE.charclamp');
+    // The execute/check-result boundary is unchanged: toolCommand output flows
+    // directly into the blank line before "# Check result", exactly as before
+    // this feature existed.
+    expect(withoutOpt).toMatch(/\n\n# Check result/);
+  });
+
+  it('a zero/negative/non-finite charLimit is treated as absent (no clamp block)', () => {
+    for (const bad of [0, -1, NaN, Infinity]) {
+      const s = generateRunScript(agent({ type: 'local' }), { charLimit: bad });
+      expect(s).not.toContain('CHAR_LIMIT=');
+    }
+  });
+
+  it('emits parseable shell with the clamp block inserted', () => {
+    const s = generateRunScript(agent({ type: 'local' }), { charLimit: 280 });
+    expect(() => execFileSync('bash', ['-n', '-c', s])).not.toThrow();
+  });
+
+  it('does not depend on suppressAction / autonomous flags for the clamp to appear', () => {
+    const s = generateRunScript(agent({ type: 'local' }, true), { charLimit: 500, suppressAction: true });
+    expect(s).toContain('CHAR_LIMIT=500');
+  });
+});
+
 describe('generateRunScript — autonomous tool resolution (Spec A §4/§5)', () => {
   it('resolves autonomous auto → codex (OAuth), key-free env', () => {
     const s = generateRunScript(agent({ type: 'auto' }, true));

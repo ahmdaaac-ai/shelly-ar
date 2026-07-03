@@ -1037,10 +1037,11 @@ export function useAIPaneDispatch(paneId: string) {
           autonomous: confirmed.autonomous || undefined,
           memory: confirmed.memory,
           skillId: confirmed.skillId,
-          // Phase 4: a multi-step utterance becomes an orchestrated agent.
+          // Phase 4: a multi-step utterance becomes an orchestrated agent. G6:
+          // carry the char budget through so the final step's save is hard-clamped.
           orchestration:
             confirmed.orchestrationSteps && confirmed.orchestrationSteps.length >= 2
-              ? { steps: confirmed.orchestrationSteps }
+              ? { steps: confirmed.orchestrationSteps, charLimit: confirmed.charLimit }
               : undefined,
           outputPath: `$HOME/.shelly/agents/${safeName}/output.md`,
         });

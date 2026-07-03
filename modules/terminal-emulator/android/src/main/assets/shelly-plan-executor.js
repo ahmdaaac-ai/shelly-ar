@@ -939,7 +939,24 @@ function trustedNativeLowRiskAction(args, plan, actionType) {
   if (trustedAction !== actionType) return false;
   // Native only emits this for deterministic local autonomous agents. This keeps
   // a tampered plan from turning a low-risk file/notify action into key spend.
-  return trustedTool === 'local' && plan.tool.type === 'local';
+  if (trustedTool === 'local' && plan.tool.type === 'local') return true;
+  // b-2: web→Codex escalation. codex performs a broker-UNMEDIATED egress (user-
+  // signed-off limited exception), so unattended codex is gated MORE tightly than
+  // local: it runs only when native emits --trusted-codex-escalation (set only
+  // after native re-validates, from the agent card, that this is a needsWeb non-
+  // secret research agent) AND the trusted tool + plan tool are both 'codex' AND
+  // the plan is needsWeb. Any mismatch (tampered plan flipping tool/needsWeb, or a
+  // missing flag) stays fail-closed → unattendedPreflightFailure skips before the
+  // egress. Defence in depth: native is the authority; this re-checks the plan.
+  if (
+    argTruthy(args['trusted-codex-escalation']) &&
+    trustedTool === 'codex' &&
+    plan.tool.type === 'codex' &&
+    plan.needsWeb === true
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function unattendedPreflightFailure(args, plan) {

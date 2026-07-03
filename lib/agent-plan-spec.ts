@@ -17,9 +17,16 @@ import { buildAgentPolicy } from './agent-policy';
 // exception — spec 2026-07-03-b2-codex-exec-security-proposal.md). Bumping the
 // version fails-closed any v2 on-disk plan at the native gate so a codex plan can
 // never be run by an executor asset that predates codex support (re-materialize
-// regenerates it). Dormant here: buildAgentPlanSpec never routes to 'codex'; only
-// the foreground escalation ladder (inc3) constructs a codex plan, gated by the
-// native --trusted-codex-escalation arg for unattended runs.
+// regenerates it).
+//
+// TRUST BOUNDARY — NOT plan generation. A codex plan can arise whenever the
+// resolved tool is codex: the escalation ladder pins it, and auto/keyword routing
+// can select it too, so buildAgentPlanSpec does emit codex plans. What keeps this
+// safe is downstream: (1) an UNATTENDED codex run fails closed before the egress
+// unless the executor's trustedNativeLowRiskAction sees the native
+// --trusted-codex-escalation grant AND plan.needsWeb; (2) native only emits that
+// grant after re-validating the agent card; (3) an ATTENDED codex run routes its
+// draft through interactive approval. Do not treat plan generation as the gate.
 export const PLAN_SPEC_SCHEMA_VERSION = 3;
 export const PLAN_SPEC_KIND = 'shelly.agent.plan';
 
@@ -254,6 +261,14 @@ function toPlanTool(tool: ToolChoice, unsupportedReason?: string): AgentPlanSpec
       return { type: 'cerebras', label: toolChoiceToLabel(tool), model: tool.model || 'qwen-3-235b-a22b-instruct-2507', authRef: 'cerebras' };
     case 'groq':
       return { type: 'groq', label: toolChoiceToLabel(tool), model: tool.model || 'llama-3.3-70b-versatile', authRef: 'groq' };
+    case 'cli':
+      // b-2: the escalation ladder's CODEX candidate ({type:'cli', cli:'codex'}).
+      // codex is the one tool whose effect is a broker-UNMEDIATED egress; the
+      // executor runs it via the codex.exec broker op (no authRef — codex reads its
+      // own ~/.codex/auth.json). Unattended runs are still fail-closed unless the
+      // native --trusted-codex-escalation arg is present (executor
+      // trustedNativeLowRiskAction); an attended run escalates freely.
+      return { type: 'codex', label: toolChoiceToLabel(tool) };
     default:
       return {
         type: 'unsupported',

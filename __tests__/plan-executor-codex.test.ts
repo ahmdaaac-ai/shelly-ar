@@ -24,7 +24,7 @@ function makeHome(): string {
   return home;
 }
 
-function makeCodexPlan(home: string, agentId: string) {
+function makeCodexPlan(home: string, agentId: string, opts: { needsWeb?: boolean } = {}) {
   const plan = {
     kind: PLAN_SPEC_KIND,
     schemaVersion: PLAN_SPEC_SCHEMA_VERSION,
@@ -33,7 +33,7 @@ function makeCodexPlan(home: string, agentId: string) {
     prompt: 'collect the latest release notes with sources',
     tool: { type: 'codex', label: 'Codex' },
     action: { type: 'draft' },
-    needsWeb: true,
+    needsWeb: opts.needsWeb ?? true,
     paths: { home },
     output: {
       outputDir: path.join(home, 'agent-output'),
@@ -173,6 +173,83 @@ describe('plan-executor codex dispatch (b-2 inc2)', () => {
     expect(countMd(path.join(home, 'agent-output'))).toBe(1);
     // The audit must not carry the codex prompt or output URLs.
     expect(JSON.stringify(audit)).not.toContain('example.com');
+    try { fs.rmSync(home, { recursive: true, force: true }); } catch (_) {}
+  });
+
+  // --- unattended trust gate (b-2 inc3) ---
+
+  function unattendedArgs(agentId: string, withEscalation: boolean): string[] {
+    const base = [
+      '--unattended', '1',
+      '--trusted-autonomous-agent-id', agentId,
+      '--trusted-autonomous-action', 'draft',
+      '--trusted-tool-type', 'codex',
+    ];
+    return withEscalation ? [...base, '--trusted-codex-escalation', '1'] : base;
+  }
+
+  function writeSucceedingMock(home: string): string {
+    const mock = path.join(home, 'mock-codex');
+    fs.writeFileSync(
+      mock,
+      ['#!/usr/bin/env node',
+       "if (process.argv[2] !== 'exec') { process.exit(2); }",
+       'process.stdout.write("# News\\n- item https://example.com/a\\n");',
+       'process.exit(0);'].join('\n') + '\n',
+    );
+    try { fs.chmodSync(mock, 0o755); } catch (_) { /* win32 */ }
+    return mock;
+  }
+
+  it('unattended codex fails closed WITHOUT --trusted-codex-escalation (no egress, no draft)', async () => {
+    // Load-bearing: an alarm-fired codex plan must NOT reach OpenAI without the native
+    // escalation grant. Cross-platform — it fails at the pre-IO gate before any spawn.
+    const home = makeHome();
+    const agentId = 'agent-codex-unatt-deny';
+    const planFile = makeCodexPlan(home, agentId);
+    writeEnv(home, { SHELLY_CODEX_BIN: writeSucceedingMock(home) }); // present but must NOT run
+
+    const result = await runExecutor([executor, '--plan-file', planFile, '--home', home, '--agent-id', agentId, '--broker', broker, ...unattendedArgs(agentId, false)], home);
+
+    expect(result.status).toBe(0);
+    expect((latestRunLog(home, agentId) || {}).status).toBe('skipped');
+    // codex.exec never ran → no audit entry, no draft.
+    expect(brokerAudit(home, agentId).find((e) => e.kind === 'codex.exec')).toBeFalsy();
+    expect(countMd(path.join(home, 'agent-output'))).toBe(0);
+    try { fs.rmSync(home, { recursive: true, force: true }); } catch (_) {}
+  });
+
+  it('unattended codex fails closed WITH the grant but needsWeb=false (defense-in-depth)', async () => {
+    // The escalation grant is scoped to research (needsWeb). A tampered non-research
+    // codex plan carrying the flag must still fail closed before egress.
+    const home = makeHome();
+    const agentId = 'agent-codex-unatt-nonweb';
+    const planFile = makeCodexPlan(home, agentId, { needsWeb: false });
+    writeEnv(home, { SHELLY_CODEX_BIN: writeSucceedingMock(home) });
+
+    const result = await runExecutor([executor, '--plan-file', planFile, '--home', home, '--agent-id', agentId, '--broker', broker, ...unattendedArgs(agentId, true)], home);
+
+    expect(result.status).toBe(0);
+    expect((latestRunLog(home, agentId) || {}).status).toBe('skipped');
+    expect(brokerAudit(home, agentId).find((e) => e.kind === 'codex.exec')).toBeFalsy();
+    expect(countMd(path.join(home, 'agent-output'))).toBe(0);
+    try { fs.rmSync(home, { recursive: true, force: true }); } catch (_) {}
+  });
+
+  itPosix('unattended codex runs WITH --trusted-codex-escalation on a needsWeb plan (draft auto-approved)', async () => {
+    const home = makeHome();
+    const agentId = 'agent-codex-unatt-ok';
+    const planFile = makeCodexPlan(home, agentId);
+    writeEnv(home, { SHELLY_CODEX_BIN: writeSucceedingMock(home) });
+
+    const result = await runExecutor([executor, '--plan-file', planFile, '--home', home, '--agent-id', agentId, '--broker', broker, ...unattendedArgs(agentId, true)], home);
+
+    expect(result.status).toBe(0);
+    expect((latestRunLog(home, agentId) || {}).status).toBe('success');
+    const codexEntry = brokerAudit(home, agentId).find((e) => e.kind === 'codex.exec');
+    expect(codexEntry && codexEntry.egress).toBe('unmediated-codex');
+    // Draft auto-approved (trusted) — no interactive approval needed for unattended.
+    expect(countMd(path.join(home, 'agent-output'))).toBe(1);
     try { fs.rmSync(home, { recursive: true, force: true }); } catch (_) {}
   });
 

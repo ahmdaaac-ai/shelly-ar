@@ -46,15 +46,32 @@ describe('Agent PlanSpec v1', () => {
 
   it('marks unsupported tools fail-closed while preserving broker-supported actions', () => {
     const spec = buildAgentPlanSpec(agent({
-      tool: { type: 'cli', cli: 'codex' },
+      autonomous: false,
+      tool: { type: 'ab-article-eval' },
       action: { type: 'cli', command: 'rm -rf /' },
     }));
 
     expect(spec.tool.type).toBe('unsupported');
-    expect(spec.tool.unsupportedReason).toContain('does not support cli tools yet');
+    expect(spec.tool.unsupportedReason).toContain('does not support ab-article-eval tools yet');
     expect(spec.action.type).toBe('cli');
     expect(spec.action.command).toBe('rm -rf /');
     expect(spec.action.safety?.level).toBe('CRITICAL');
+  });
+
+  it('maps the escalation-ladder codex tool to a codex PlanSpec tool without an authRef (b-2)', () => {
+    // The ladder pins CODEX ({type:'cli', cli:'codex'}) for a web→Codex escalation.
+    // toPlanTool maps it to a 'codex' PlanSpec tool the executor runs via codex.exec.
+    // codex reads its own ~/.codex/auth.json, so there is NO broker authRef.
+    const spec = buildAgentPlanSpec(agent({
+      tool: { type: 'cli', cli: 'codex' },
+      prompt: 'collect the latest release notes with sources',
+    }));
+
+    expect(spec.tool.type).toBe('codex');
+    expect((spec.tool as { authRef?: string }).authRef).toBeUndefined();
+    const serialized = JSON.stringify(spec);
+    expect(serialized).not.toContain('Authorization');
+    expect(serialized).not.toContain('Bearer ');
   });
 
   it('serializes webhook and cli actions without raw authorization material', () => {

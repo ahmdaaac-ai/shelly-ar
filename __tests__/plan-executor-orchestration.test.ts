@@ -65,7 +65,30 @@ function runExecutor(planFile: string, home: string): Promise<number | null> {
       env: { ...process.env, HOME: home },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    child.on('close', (status) => resolve(status));
+    // Drain stdout/stderr: an un-consumed 'pipe' deadlocks the child once its
+    // output exceeds the ~64KB OS pipe buffer (it blocks on write and never
+    // exits → 'close' never fires → the suite hangs to timeout → intermittent
+    // failure that depends on output volume). Collected only for diagnostics.
+    const chunks: string[] = [];
+    child.stdout?.on('data', (c) => chunks.push(String(c)));
+    child.stderr?.on('data', (c) => chunks.push(String(c)));
+    let settled = false;
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killer);
+      resolve(code);
+    };
+    // Fail fast (with output) rather than stalling the whole jest run if the
+    // executor ever hangs.
+    const killer = setTimeout(() => {
+      child.kill('SIGKILL');
+      // eslint-disable-next-line no-console
+      console.error(`runExecutor timed out; tail of output:\n${chunks.join('').slice(-2000)}`);
+      finish(null);
+    }, 20000);
+    child.on('error', () => finish(null));
+    child.on('close', (status) => finish(status));
   });
 }
 
@@ -106,8 +129,17 @@ describe('shelly-plan-executor orchestration (Option B per-step contract)', () =
       req.setEncoding('utf8');
       req.on('data', (c) => (body += c));
       req.on('end', () => {
-        const parsed = JSON.parse(body);
-        const userContent = parsed.messages[0].content;
+        let userContent: string;
+        try {
+          const parsed = JSON.parse(body);
+          userContent = parsed.messages[0].content;
+        } catch (_) {
+          // Always respond — a hung request would stall the executor to its own
+          // timeout and flake the suite. A malformed/unexpected body is a 400.
+          res.statusCode = 400;
+          res.end('{}');
+          return;
+        }
         requestPrompts.push(userContent);
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ choices: [{ message: { content: `RESULT#${requestPrompts.length}` } }] }));
@@ -121,7 +153,10 @@ describe('shelly-plan-executor orchestration (Option B per-step contract)', () =
 
   afterEach((done) => {
     stopAutoApprove();
-    server.close(done);
+    // Force-drop any lingering keep-alive socket so close() can't stall waiting
+    // on a connection the exited child left half-open.
+    (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
+    server.close(() => done());
   });
 
   it('carries prior-step results into the next step and only the final step notifies', async () => {
@@ -159,7 +194,7 @@ describe('shelly-plan-executor orchestration (Option B per-step contract)', () =
     expect(runLogs.length).toBeGreaterThanOrEqual(1);
     const lastLog = JSON.parse(fs.readFileSync(path.join(logDir, runLogs.sort()[runLogs.length - 1]), 'utf8'));
     expect(lastLog).toMatchObject({ status: 'success', executor: 'planspec', toolUsed: 'Local LLM' });
-  });
+  }, 30000); // spawns two executors + broker + HTTP; keep well clear of the default timeout
 });
 
 function listMd(dir: string): string[] {

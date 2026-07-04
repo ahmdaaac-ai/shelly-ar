@@ -11,7 +11,7 @@ import { resolveEscalationLadder, attemptFailed, LadderEnv, EscalationLadder } f
 import { logWarn } from './debug-logger';
 import { generateRunScript, generateStopCommand, generateInstallCommands, getScriptPath } from './agent-executor';
 import { buildAgentPlanSpec, getPlanSpecPath } from './agent-plan-spec';
-import { installSchedule, uninstallSchedule } from './agent-scheduler';
+import { installSchedule, uninstallSchedule, cronToIntervalMs } from './agent-scheduler';
 import { shouldTripCircuitBreaker, DEFAULT_CIRCUIT_BREAKER_THRESHOLD } from './agent-circuit-breaker';
 import {
   buildRecallContext,
@@ -26,6 +26,11 @@ import {
 // that import the index never transitively load expo-file-system via fs-expo.
 import { MEMORY_ENABLED } from './memory/wiring';
 import { shadowMemoryRecall, activateMemoryRecall, activateMemoryWrite } from './memory/shadow';
+// EVENT-001 Increment 0 shadow-producer seam (dormant): same own-module import
+// convention as MEMORY-001 above, so host agent-manager tests never
+// transitively load expo-file-system via event-queue/fs-expo.
+import { EVENT_QUEUE_ENABLED } from './event-queue/wiring';
+import { shadowEnqueueScheduledFire } from './event-queue/shadow';
 import {
   buildSkillInjectionContext,
   bumpSkillUsage,
@@ -339,6 +344,25 @@ async function materializeAgent(
   await runCommand(`set -e\n${commands.join('\n')}`);
   if (installAlarm) {
     await installSchedule(agent);
+    // EVENT-001 Increment 0 (strangler, flag-OFF today): while
+    // EVENT_QUEUE_ENABLED is false this branch is dead code and the native
+    // AlarmManager install above is the ONLY schedule mechanism that ever
+    // runs — byte-identical to pre-Increment-0 behavior. When the flag is
+    // eventually flipped (a separate, device-verified decision — see
+    // event-queue/wiring.ts), this ALSO enqueues a shadow "scheduled fire"
+    // record in parallel with the real alarm, purely to exercise the
+    // queue's enqueue/dedup/persistence mechanics on-device. Nothing
+    // consumes this queue yet (Increment 1, native consumer, is future/
+    // deferred work per docs/superpowers/DEFERRED.md); the real dispatch
+    // path (AgentAlarmScheduler.kt, TerminalSessionService.kt) is untouched.
+    if (EVENT_QUEUE_ENABLED && agent.schedule) {
+      const intervalMs = cronToIntervalMs(agent.schedule);
+      if (intervalMs !== null) {
+        await shadowEnqueueScheduledFire(agent, { intervalMs, cron: agent.schedule }).catch(
+          () => {}
+        );
+      }
+    }
   }
 }
 

@@ -83,8 +83,8 @@ describe('shelly-plan-executor.js parity', () => {
   it('derives unattended mode from scheduled service extras before launching the agent', () => {
     expect(terminalSessionService).toContain('val intervalMs = intent.getLongExtra(EXTRA_INTERVAL_MS, 0L)');
     expect(terminalSessionService).toContain('val unattended = intervalMs > 0 || !cron.isNullOrBlank()');
-    expect(terminalSessionService).toContain('runAgentInBackground(agentId, unattended)');
-    expect(terminalSessionService).toContain('AgentRuntime.runAgent(applicationContext, agentId, unattended)');
+    expect(terminalSessionService).toContain('runAgentInBackground(agentId, unattended, tainted)');
+    expect(terminalSessionService).toContain('AgentRuntime.runAgent(applicationContext, agentId, unattended, tainted)');
   });
 
   it('launches the executor via linker64 node with SHELLY_LIB_DIR and the plan version gate', () => {

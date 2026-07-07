@@ -412,6 +412,7 @@ function brokerHttpBodyFile(paths, opts, plan, request) {
   ];
   if (request.authRef) args.push('--auth-ref', request.authRef);
   if (request.approved) args.push('--approved', '1');
+  if (opts.tainted) args.push('--tainted', '1');
   const rc = runBroker(paths, opts, args);
   const response = readFile(outFile);
   const errorText = readFile(errFile);
@@ -1414,6 +1415,7 @@ function run(args) {
   const opts = {
     libDir: args['lib-dir'] || process.env.SHELLY_LIB_DIR || '',
     broker: args.broker || '',
+    tainted: argTruthy(args.tainted),
   };
   ensureDir(paths.tmpDir);
   ensureDir(paths.locksDir);
@@ -1439,6 +1441,7 @@ function run(args) {
     toolType: plan.tool.type,
     actionType: plan.action.type,
     unattended: argTruthy(args.unattended),
+    tainted: argTruthy(args.tainted),
   });
 
   // Global kill-switch (STOP ALL). haltAllAgents drops a `.halted` sentinel and

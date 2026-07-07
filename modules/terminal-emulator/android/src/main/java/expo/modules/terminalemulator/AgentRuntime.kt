@@ -46,7 +46,7 @@ object AgentRuntime {
         val codexEscalation: Boolean = false
     )
 
-    fun runAgent(context: Context, agentId: String, unattended: Boolean = false): AgentRunResult {
+    fun runAgent(context: Context, agentId: String, unattended: Boolean = false, tainted: Boolean = false): AgentRunResult {
         val appContext = context.applicationContext
         HomeInitializer.initialize(appContext)
         val homeDir = HomeInitializer.getHomeDir(appContext)
@@ -61,7 +61,7 @@ object AgentRuntime {
         val bashPath = LibExtractor.getBashPath(appContext)
 
         if (shouldRunPlanExecutor(homeDir, agentId, unattended)) {
-            return runPlanAgent(appContext, homeDir, libDir, bashPath, agentId, unattended)
+            return runPlanAgent(appContext, homeDir, libDir, bashPath, agentId, unattended, tainted)
         }
 
         val scriptPath = File(homeDir, ".shelly/agents/run-agent-$agentId.sh").absolutePath
@@ -102,6 +102,9 @@ object AgentRuntime {
             append(" && export SHELLY_AGENT_ESCALATION_PUBLIC_KEY_SHA256=")
             append(shellQuote(escalationPublicKeySha256))
             append(" && readonly SHELLY_AGENT_ESCALATION_PUBLIC_KEY_SHA256")
+            if (tainted) {
+                append(" && export SHELLY_CAP_TAINTED=1")
+            }
             append(" && { [ -f \"\$HOME/.bashrc\" ] && . \"\$HOME/.bashrc\" || true; }")
             append(" && . ")
             append(shellQuote(scriptPath))
@@ -155,7 +158,8 @@ object AgentRuntime {
         libDir: File,
         bashPath: String,
         agentId: String,
-        unattended: Boolean
+        unattended: Boolean,
+        tainted: Boolean
     ): AgentRunResult {
         val libPath = libDir.absolutePath
         val planPath = File(homeDir, ".shelly/agents/plans/plan-agent-$agentId.json").absolutePath
@@ -256,6 +260,9 @@ object AgentRuntime {
             if (unattended) {
                 append(" --unattended 1")
             }
+            if (tainted) {
+                append(" --tainted 1")
+            }
             if (trustedLaunch != null) {
                 append(" --trusted-autonomous-agent-id ")
                 append(shellQuote(agentId))
@@ -269,7 +276,7 @@ object AgentRuntime {
             }
         }
 
-        Log.i(TAG, "Agent $agentId starting via PlanSpec executor plan=$planPath version=$planVersion unattended=$unattended trustedAction=${trustedLaunch?.actionType ?: "-"} trustedTool=${trustedLaunch?.toolType ?: "-"} codexEscalation=${trustedLaunch?.codexEscalation ?: false}")
+        Log.i(TAG, "Agent $agentId starting via PlanSpec executor plan=$planPath version=$planVersion unattended=$unattended tainted=$tainted trustedAction=${trustedLaunch?.actionType ?: "-"} trustedTool=${trustedLaunch?.toolType ?: "-"} codexEscalation=${trustedLaunch?.codexEscalation ?: false}")
         val actionApprovalNotifierStop = AtomicBoolean(false)
         val actionApprovalNotifier = startActionApprovalNotifier(context, actionApprovalNotifierStop)
         val result = try {
